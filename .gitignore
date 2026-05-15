@@ -1,0 +1,50 @@
+# --- Node / Frontend (ConfigAddin) ---
+# 忽略前端依赖包
+node_modules/
+# 忽略编译输出目录
+dist/
+# 忽略测试结果与日志
+test-results/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.eslintcache
+
+# --- .NET / Backend (ConfigCore) ---
+# 忽略编译产生的二进制文件与中间文件
+bin/
+obj/
+# 忽略本地开发环境配置（避免覆盖他人配置）
+appsettings.Development.json
+# 忽略用户特定的项目文件
+*.user
+*.userosscache
+*.sln.docstates
+
+# --- Visual Studio ---
+# 忽略 VS 自动生成的元数据目录
+.vs/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+*.suo
+*.cache
+*.pdb
+
+# --- VS Code ---
+# 忽略 VS Code 本地设置，但保留必要的共享配置
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+# 忽略本地历史记录
+.history/
+
+# --- OS / Misc ---
+# 忽略操作系统生成的杂项文件
+.DS_Store
+Thumbs.db
+*.log
+*.tmp

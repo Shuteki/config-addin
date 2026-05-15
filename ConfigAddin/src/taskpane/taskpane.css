@@ -1,0 +1,24 @@
+body {
+    margin: 0;
+    padding: 20px;
+    background-color: #ffffff;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    display: flex;
+    justify-content: center;
+}
+#app-body {
+    margin-top: 50px;
+}
+.my-custom-btn {
+    padding: 12px 24px;
+    font-size: 16px;
+    background-color: #107c41;
+    color: white;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background-color 0.2s;
+}
+.my-custom-btn:hover {
+    background-color: #0b5a2f;
+}
