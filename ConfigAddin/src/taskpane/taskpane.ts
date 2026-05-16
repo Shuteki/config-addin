@@ -197,10 +197,10 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
 
       const processSheet = async (sheet: Excel.Worksheet) => {
         const range = sheet.getUsedRangeOrNullObject();
-        
+
         range.load(["values", "rowIndex", "columnIndex", "isNullObject"]);
         await context.sync();
-        
+
         if (range.isNullObject) return;
 
         const markers = ConfigMarker.parseFrom2DArray(
@@ -224,24 +224,25 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
               const className = table.marker.params[0];
               if (className && className.trim()) {
                 const fieldInfos = TypeParser.parse(table.keys, table.types);
-                
+
                 const startRow = table.startRow;
                 const dataStartRow = startRow + 3; // 数据从 T 标记下方的第 3 行开始
-                
+
                 // 👇【核心修复】过滤空行：只要有一列有值，就认为是有效行
                 const rawDataRows = range.values.slice(dataStartRow);
                 const validDataRows = rawDataRows.filter(row => {
                   return row.some(cell => cell !== null && cell !== undefined && cell.toString().trim() !== "");
                 });
-                
+
                 tables.push({
                   className: className.trim(),
-                  fields: fieldInfos.map(f => ({
-                    key: f.key,
-                    defaultValue: f.defaultValue, // 绑定默认值传给后端
+                  fields: fieldInfos.map((f, idx) => ({
+                    // 👇 【核心破案点】：直接将原始的 key 文本（包含 =默认值）发给后端！
+                    key: table.keys[idx], 
                     rawType: f.rawType,
                     baseType: f.baseType,
-                    delimiters: f.delimiters
+                    delimiters: f.delimiters,
+                    comment: table.comments[idx] || "" // 👇 把注释一起打包发给后端
                   })),
                   dataRows: validDataRows
                 });

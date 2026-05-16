@@ -1,0 +1,274 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Threading;
+using ConfigCore.Generators;
+
+namespace ConfigCore.Services
+{
+    public static class RpcService
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        public static IResult HandleRequest(ConfigCore.Models.IpcRequest request)
+        {
+            try
+            {
+                return request.Action switch
+                {
+                    "Ping" => Results.Json(ConfigCore.Models.IpcResponse.Ok(new { message = "Pong" })),
+                    "BrowseCodeFile" => HandleBrowseCodeFile(request),
+                    "BrowseExportPath" => HandleBrowseExportPath(request),
+                    "GenerateAll" => HandleGenerateAll(request),
+                    _ => Results.Json(ConfigCore.Models.IpcResponse.Fail($"未知的 Action: {request.Action}"))
+                };
+            }
+            catch (Exception ex)
+            {
+                return Results.Json(ConfigCore.Models.IpcResponse.Fail(ex.Message));
+            }
+        }
+
+        public static IResult HandleBrowseCodeFile(ConfigCore.Models.IpcRequest request)
+        {
+            try
+            {
+                IntPtr excelActiveHandle = GetForegroundWindow();
+                string selectedPath = "";
+
+                Thread t = new Thread(() =>
+                {
+                    using var dialog = new System.Windows.Forms.OpenFileDialog();
+                    dialog.Title = "请选择或输入要存放代码的 .cs 文件";
+                    dialog.Filter = "C# 代码文件 (*.cs)|*.cs|所有文件 (*.*)|*.*";
+                    dialog.CheckFileExists = false;
+
+                    if (excelActiveHandle != IntPtr.Zero)
+                    {
+                        var excelOwner = new WindowWrapper(excelActiveHandle);
+                        if (dialog.ShowDialog(excelOwner) == System.Windows.Forms.DialogResult.OK)
+                        {
+                            selectedPath = dialog.FileName;
+                        }
+                    }
+                    else
+                    {
+                        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                        {
+                            selectedPath = dialog.FileName;
+                        }
+                    }
+                });
+
+                t.SetApartmentState(ApartmentState.STA);
+                t.Start();
+                t.Join();
+
+                if (string.IsNullOrEmpty(selectedPath))
+                {
+                    return Results.Json(ConfigCore.Models.IpcResponse.Fail("已取消选择。"));
+                }
+
+                string finalPath = ConvertToRelativePath(selectedPath, request.Payload);
+                return Results.Json(ConfigCore.Models.IpcResponse.Ok(new { path = finalPath }));
+            }
+            catch (Exception ex)
+            {
+                return Results.Json(ConfigCore.Models.IpcResponse.Fail("弹窗失败: " + ex.Message));
+            }
+        }
+
+        public static IResult HandleBrowseExportPath(ConfigCore.Models.IpcRequest request)
+        {
+            try
+            {
+                IntPtr excelActiveHandle = GetForegroundWindow();
+                string selectedPath = "";
+
+                Thread t = new Thread(() =>
+                {
+                    using var dialog = new System.Windows.Forms.FolderBrowserDialog();
+                    dialog.Description = "请选择要存放二进制数据(.bytes)的文件夹";
+                    dialog.UseDescriptionForTitle = true;
+
+                    if (excelActiveHandle != IntPtr.Zero)
+                    {
+                        var excelOwner = new WindowWrapper(excelActiveHandle);
+                        if (dialog.ShowDialog(excelOwner) == System.Windows.Forms.DialogResult.OK)
+                        {
+                            selectedPath = dialog.SelectedPath;
+                        }
+                    }
+                    else
+                    {
+                        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                        {
+                            selectedPath = dialog.SelectedPath;
+                        }
+                    }
+                });
+
+                t.SetApartmentState(ApartmentState.STA);
+                t.Start();
+                t.Join();
+
+                if (string.IsNullOrEmpty(selectedPath))
+                {
+                    return Results.Json(ConfigCore.Models.IpcResponse.Fail("已取消选择。"));
+                }
+
+                string finalPath = ConvertToRelativePath(selectedPath, request.Payload);
+                return Results.Json(ConfigCore.Models.IpcResponse.Ok(new { path = finalPath }));
+            }
+            catch (Exception ex)
+            {
+                return Results.Json(ConfigCore.Models.IpcResponse.Fail("弹窗失败: " + ex.Message));
+            }
+        }
+
+        public static IResult HandleGenerateAll(ConfigCore.Models.IpcRequest request)
+        {
+            try
+            {
+                string workbookUrl = "";
+                string codePath = "";
+                string exportPath = "";
+                var tables = new List<dynamic>();
+
+                if (request.Payload.ValueKind != JsonValueKind.Undefined)
+                {
+                    if (request.Payload.TryGetProperty("workbookUrl", out var urlProp)) workbookUrl = urlProp.GetString() ?? "";
+                    if (request.Payload.TryGetProperty("codePath", out var cpProp)) codePath = cpProp.GetString() ?? "";
+                    if (request.Payload.TryGetProperty("exportPath", out var epProp)) exportPath = epProp.GetString() ?? "";
+
+                    if (request.Payload.TryGetProperty("tables", out var tablesProp) && tablesProp.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var table in tablesProp.EnumerateArray())
+                        {
+                            string className = table.TryGetProperty("className", out var cnProp) ? cnProp.GetString() ?? "" : "";
+                            var fields = new List<dynamic>();
+                            var dataRows = new List<dynamic>();
+
+                            if (table.TryGetProperty("fields", out var fieldsProp) && fieldsProp.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var field in fieldsProp.EnumerateArray())
+                                {
+                                    string rawKey = field.TryGetProperty("key", out var k) ? k.GetString() ?? "" : "";
+
+                                    string realKey = rawKey;
+                                    string defaultValue = "";
+                                    int eqIndex = rawKey.IndexOf('=');
+                                    if (eqIndex >= 0)
+                                    {
+                                        realKey = rawKey.Substring(0, eqIndex).Trim();
+                                        defaultValue = rawKey.Substring(eqIndex + 1).Trim();
+                                    }
+
+                                    string rawType = field.TryGetProperty("rawType", out var rt) ? rt.GetString() ?? "" : "";
+                                    string baseType = field.TryGetProperty("baseType", out var bt) ? bt.GetString() ?? "" : "";
+                                    string comment = field.TryGetProperty("comment", out var cmt) ? cmt.GetString() ?? "" : "";
+
+                                    var delimiters = new List<string>();
+                                    if (field.TryGetProperty("delimiters", out var ds) && ds.ValueKind == JsonValueKind.Array)
+                                    {
+                                        foreach (var d in ds.EnumerateArray()) delimiters.Add(d.GetString() ?? "");
+                                    }
+
+                                    fields.Add(new { key = realKey, rawType, baseType, delimiters, comment, defaultValue });
+                                }
+                            }
+
+                            if (table.TryGetProperty("dataRows", out var drProp) && drProp.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var row in drProp.EnumerateArray())
+                                {
+                                    var rowData = new List<object>();
+                                    if (row.ValueKind == JsonValueKind.Array)
+                                    {
+                                        foreach (var cell in row.EnumerateArray())
+                                        {
+                                            rowData.Add(cell.ValueKind == JsonValueKind.String ? cell.GetString() ?? "" : cell.ToString());
+                                        }
+                                    }
+                                    dataRows.Add(rowData);
+                                }
+                            }
+
+                            tables.Add(new { className, fields, dataRows });
+                        }
+                    }
+                }
+
+                if (string.IsNullOrEmpty(codePath))
+                    return Results.Json(ConfigCore.Models.IpcResponse.Fail("代码路径为空，请先配置代码路径！"));
+                if (string.IsNullOrEmpty(exportPath))
+                    return Results.Json(ConfigCore.Models.IpcResponse.Fail("数据导出路径为空，请先配置数据导出路径！"));
+                if (tables.Count == 0)
+                    return Results.Json(ConfigCore.Models.IpcResponse.Fail("没有找到有效的配置表！"));
+
+                string absoluteCodePath = ConvertToAbsolutePath(codePath, workbookUrl);
+                string absoluteExportPath = ConvertToAbsolutePath(exportPath, workbookUrl);
+
+                int updatedCount = CSharpGenerator.UpdateCodeFile(absoluteCodePath, tables);
+                BinaryExporter.Export(absoluteExportPath, tables);
+
+                Console.WriteLine($"[双轨生成] 代码已更新 {absoluteCodePath}，数据已导出 {absoluteExportPath}，共 {updatedCount} 个配置表");
+                return Results.Json(ConfigCore.Models.IpcResponse.Ok(new { message = "代码与数据生成成功！" }));
+            }
+            catch (Exception ex)
+            {
+                return Results.Json(ConfigCore.Models.IpcResponse.Fail("生成失败: " + ex.Message));
+            }
+        }
+
+        private static string ConvertToRelativePath(string absoluteTarget, JsonElement payload)
+        {
+            try
+            {
+                if (payload.ValueKind != JsonValueKind.Undefined && payload.TryGetProperty("workbookUrl", out var urlProp))
+                {
+                    string workbookUrl = urlProp.GetString() ?? "";
+                    if (!string.IsNullOrEmpty(workbookUrl))
+                    {
+                        string localExcelPath = workbookUrl.StartsWith("file:") ? new Uri(workbookUrl).LocalPath : workbookUrl;
+                        string excelDir = Path.GetDirectoryName(localExcelPath) ?? "";
+
+                        if (!string.IsNullOrEmpty(excelDir) && Path.IsPathRooted(absoluteTarget))
+                        {
+                            string relativePath = Path.GetRelativePath(excelDir, absoluteTarget);
+                            return relativePath;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return absoluteTarget;
+        }
+
+        private static string ConvertToAbsolutePath(string relativeTarget, string workbookUrl)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(workbookUrl))
+                {
+                    string localExcelPath = workbookUrl.StartsWith("file:") ? new Uri(workbookUrl).LocalPath : workbookUrl;
+                    string excelDir = Path.GetDirectoryName(localExcelPath) ?? "";
+                    if (!string.IsNullOrEmpty(excelDir))
+                    {
+                        return Path.Combine(excelDir, relativeTarget);
+                    }
+                }
+            }
+            catch { }
+            return relativeTarget;
+        }
+    }
+
+    public class WindowWrapper : System.Windows.Forms.IWin32Window
+    {
+        public WindowWrapper(IntPtr handle) => Handle = handle;
+        public IntPtr Handle { get; }
+    }
+}

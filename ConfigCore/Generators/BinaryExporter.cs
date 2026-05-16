@@ -129,7 +129,8 @@ namespace ConfigCore.Generators
             bool isRef = baseType.StartsWith("c_", StringComparison.OrdinalIgnoreCase);
             bool isEnum = baseType.StartsWith("e_", StringComparison.OrdinalIgnoreCase);
 
-            if (isRef || isEnum || baseType == "int")
+            // 🚨 isRef 移出了这里
+            if (isEnum || baseType == "int")
             {
                 bw.Write(int.TryParse(value, out int v) ? v : 0);
             }
@@ -137,7 +138,8 @@ namespace ConfigCore.Generators
             {
                 bw.Write(float.TryParse(value, out float v) ? v : 0f);
             }
-            else if (baseType == "string")
+            // 👇 isRef 加入了 string 阵营！无论是 "a" 还是 "0"，都原样保存
+            else if (isRef || baseType == "string")
             {
                 bw.Write(value);
             }
