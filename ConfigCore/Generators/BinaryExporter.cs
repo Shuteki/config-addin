@@ -7,12 +7,39 @@ namespace ConfigCore.Generators
 {
     public static class BinaryExporter
     {
+        private static Dictionary<string, Dictionary<string, int>> _enumLookup = new(StringComparer.OrdinalIgnoreCase);
+        private static HashSet<string> _tableLookup = new(StringComparer.OrdinalIgnoreCase);
+
         public static int Export(string exportDir, IEnumerable<dynamic> tables)
         {
             if (!Directory.Exists(exportDir)) Directory.CreateDirectory(exportDir);
-            int count = 0;
+
+            _enumLookup = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
+            _tableLookup = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var dataTables = new List<dynamic>();
 
             foreach (var table in tables)
+            {
+                string className = table.className?.ToString();
+                if (string.IsNullOrEmpty(className)) continue;
+
+                bool isEnum = false;
+                try { isEnum = (bool)table.isEnum; } catch { }
+
+                if (isEnum)
+                {
+                    BuildEnumLookup(className, table);
+                }
+                else
+                {
+                    dataTables.Add(table);
+                    _tableLookup.Add(className);
+                }
+            }
+
+            int count = 0;
+
+            foreach (var table in dataTables)
             {
                 string className = table.className?.ToString();
                 if (string.IsNullOrEmpty(className)) continue;
@@ -24,18 +51,16 @@ namespace ConfigCore.Generators
                 var fieldsList = fields.ToList();
                 var rowList = dataRows.ToList();
 
-                // 🚨 安全拦截无数据表：只跳过，绝对不执行任何删除操作！
                 if (rowList.Count == 0)
                 {
                     Console.ForegroundColor = ConsoleColor.Yellow;
                     Console.WriteLine($"[数据导出] ⚠️ 表 {className} 没有有效数据，已跳过生成。");
                     Console.ResetColor();
-                    continue; 
+                    continue;
                 }
 
                 string filePath = Path.Combine(exportDir, $"{className}.bytes");
 
-                // 🔍 1. 扫描检索 Excel 中是否显式给出了 id 列或 key 列所在的索引位置
                 int idColIndex = -1;
                 int keyColIndex = -1;
                 for (int c = 0; c < fieldsList.Count; c++)
@@ -45,26 +70,23 @@ namespace ConfigCore.Generators
                     if (fKey == "key") keyColIndex = c;
                 }
 
-                // ⚡ 核心逻辑：写入纯净的高性能二进制 .bytes 文件
                 using (var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write))
                 using (var bw = new BinaryWriter(fs))
                 {
-                    bw.Write(rowList.Count); // 写入总行数
+                    bw.Write(rowList.Count);
 
                     for (int i = 0; i < rowList.Count; i++)
                     {
                         var row = rowList[i];
                         var cellArray = (row as IEnumerable<dynamic>)?.Select(x => x?.ToString() ?? "").ToArray() ?? Array.Empty<string>();
-                        
-                        // 🚀 2. 智能计算当前行的 ID
-                        int rowId = i; 
+
+                        int rowId = i;
                         if (idColIndex >= 0 && idColIndex < cellArray.Length && !string.IsNullOrWhiteSpace(cellArray[idColIndex]))
                         {
                             int.TryParse(cellArray[idColIndex].Trim(), out rowId);
                         }
 
-                        // 🚀 3. 智能计算当前行的 Key
-                        string rowKey = rowId.ToString(); 
+                        string rowKey = rowId.ToString();
                         if (keyColIndex >= 0 && keyColIndex < cellArray.Length && !string.IsNullOrWhiteSpace(cellArray[keyColIndex]))
                         {
                             string rawKeyValue = cellArray[keyColIndex].Trim();
@@ -74,11 +96,9 @@ namespace ConfigCore.Generators
                             }
                         }
 
-                        // 💥 4. 先发制人！将对齐的主键数据首先敲进二进制流的最前端
                         bw.Write(rowId);
                         bw.Write(rowKey);
 
-                        // 📊 5. 遍历写入其他常规业务数据列
                         for (int c = 0; c < fieldsList.Count; c++)
                         {
                             if (c == idColIndex || c == keyColIndex) continue;
@@ -86,7 +106,7 @@ namespace ConfigCore.Generators
                             var field = fieldsList[c];
                             string baseType = field.baseType?.ToString() ?? "";
                             string[] delimiters = (field.delimiters as IEnumerable<string>)?.ToArray() ?? Array.Empty<string>();
-                            
+
                             string defaultValue = "";
                             try { defaultValue = field.defaultValue?.ToString() ?? ""; } catch { }
 
@@ -97,7 +117,7 @@ namespace ConfigCore.Generators
                         }
                     }
                 }
-                
+
                 count++;
                 Console.WriteLine($"[数据导出] 📊 二进制数据文件生成成功: {className}.bytes");
             }
@@ -105,7 +125,63 @@ namespace ConfigCore.Generators
             return count;
         }
 
-        // 递归处理多维数组 (保持不变)
+        private static void BuildEnumLookup(string enumName, dynamic table)
+        {
+            bool isFlag = false;
+            try { isFlag = (bool)table.isFlag; } catch { }
+
+            var fields = table.fields as IEnumerable<dynamic>;
+            if (fields == null) return;
+
+            var memberValues = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            int autoBitIndex = -1;
+
+            foreach (var field in fields)
+            {
+                string key = (string)field.key;
+                if (key.ToLower() == "id" || key.ToLower() == "key") continue;
+
+                string value = "";
+                try { value = (string)field.value ?? ""; } catch { }
+
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    memberValues[key] = EvaluateEnumExpression(value);
+                }
+                else if (isFlag)
+                {
+                    autoBitIndex++;
+                    memberValues[key] = autoBitIndex == 0 ? 0 : (1 << (autoBitIndex - 1));
+                }
+                else
+                {
+                    autoBitIndex++;
+                    memberValues[key] = autoBitIndex;
+                }
+            }
+
+            _enumLookup[enumName] = memberValues;
+        }
+
+        private static int EvaluateEnumExpression(string value)
+        {
+            value = value.Trim();
+            if (int.TryParse(value, out int v)) return v;
+
+            if (value.Contains("<<"))
+            {
+                var parts = value.Split(new[] { "<<" }, StringSplitOptions.None);
+                if (parts.Length == 2 &&
+                    int.TryParse(parts[0].Trim(), out int left) &&
+                    int.TryParse(parts[1].Trim(), out int right))
+                {
+                    return left << right;
+                }
+            }
+
+            return 0;
+        }
+
         private static void WriteField(BinaryWriter bw, string baseType, string[] delimiters, int currentDim, string value)
         {
             if (currentDim >= delimiters.Length)
@@ -130,14 +206,42 @@ namespace ConfigCore.Generators
             }
         }
 
-        // 基础类型强转与写入 (保持不变)
         private static void WriteBasicType(BinaryWriter bw, string baseType, string value)
         {
             value = value?.Trim() ?? "";
-            bool isRef = baseType.StartsWith("c_", StringComparison.OrdinalIgnoreCase);
-            bool isEnum = baseType.StartsWith("e_", StringComparison.OrdinalIgnoreCase);
 
-            if (isEnum || baseType == "int")
+            bool isEnumType = _enumLookup.ContainsKey(baseType);
+            bool isRefType = _tableLookup.Contains(baseType);
+
+            if (isEnumType)
+            {
+                string enumTypeName = baseType;
+
+                if (int.TryParse(value, out int v))
+                {
+                    bw.Write(v);
+                }
+                else
+                {
+                    int orValue = 0;
+
+                    if (_enumLookup.TryGetValue(enumTypeName, out var memberValues))
+                    {
+                        string[] parts = value.Contains("|") ? value.Split('|') : new[] { value };
+                        foreach (var part in parts)
+                        {
+                            string trimmed = part.Trim();
+                            if (int.TryParse(trimmed, out int pv))
+                                orValue |= pv;
+                            else if (memberValues.TryGetValue(trimmed, out int mv))
+                                orValue |= mv;
+                        }
+                    }
+
+                    bw.Write(orValue);
+                }
+            }
+            else if (baseType == "int")
             {
                 bw.Write(int.TryParse(value, out int v) ? v : 0);
             }
@@ -145,7 +249,7 @@ namespace ConfigCore.Generators
             {
                 bw.Write(float.TryParse(value, out float v) ? v : 0f);
             }
-            else if (isRef || baseType == "string")
+            else if (isRefType || baseType == "string")
             {
                 bw.Write(value);
             }

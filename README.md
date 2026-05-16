@@ -1,13 +1,22 @@
-启动命令：
+**启动命令：**
 
-<br />
+**---**
 
-cd E:\Project\配置表插件V2\ConfigCore
+cd E:\\Project\\配置表插件V2\\ConfigCore
 
 dotnet run
 
-<br />
+\---
 
-cd E:\Project\配置表插件V2\ConfigAddin
+cd E:\\Project\\配置表插件V2\\ConfigAddin
 
 npm start
+
+\---
+
+ConfigAddin是前端；
+
+ConfigCore是后端；
+
+Runtime是运行端需要的内容，最后可能会发布为dll
+

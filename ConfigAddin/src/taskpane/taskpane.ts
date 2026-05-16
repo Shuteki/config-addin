@@ -1,6 +1,7 @@
 /* global document, Excel, Office */
 import { ConfigMarker } from "../models/ConfigMarker";
 import { ConfigTable } from "../models/ConfigTable";
+import { ConfigEnum } from "../models/ConfigEnum";
 import { ConfigPath } from "../models/ConfigPath";
 import { IpcClient } from "../utils/IpcClient";
 import { TypeParser } from "../utils/TypeParser";
@@ -22,6 +23,7 @@ Office.onReady((info) => {
     document.getElementById("format-btn").onclick = formatActiveSheet;
     document.getElementById("wrap-t-btn").onclick = wrapSelectedWithTMark;
     document.getElementById("wrap-p-btn").onclick = wrapSelectedWithPMark;
+    document.getElementById("wrap-e-btn").onclick = wrapSelectedWithEMark;
     document.getElementById("browse-code-btn").onclick = browseCodeFile;
     document.getElementById("browse-export-btn").onclick = browseExportPath;
     document.getElementById("gen-current-btn").onclick = () => generateCode("sheet");
@@ -225,7 +227,6 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
               if (className && className.trim()) {
                 const fieldInfos = TypeParser.parse(table.keys, table.types);
 
-                // 👇【彻底拨乱反正】：不要使用错误的 slice 截取整张表，直接信任 ConfigTable.parse 探测出来的完美数据边界！
                 tables.push({
                   className: className.trim(),
                   fields: fieldInfos.map((f, idx) => ({
@@ -236,6 +237,23 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
                     comment: table.comments[idx] || "" 
                   })),
                   dataRows: table.dataRows 
+                });
+              }
+            }
+          } else if (marker.type === 'E' || marker.type === 'ENUM') {
+            const configEnum = new ConfigEnum(marker);
+            if (configEnum.parse(range.values, range.rowIndex, range.columnIndex)) {
+              const enumName = configEnum.marker.params[0];
+              if (enumName && enumName.trim()) {
+                tables.push({
+                  className: enumName.trim(),
+                  isEnum: true,
+                  isFlag: configEnum.isFlag,
+                  fields: configEnum.enumKeys.map((key, idx) => ({
+                    key: key,
+                    value: configEnum.enumValues[idx] || "",
+                    comment: configEnum.enumComments[idx] || ""
+                  }))
                 });
               }
             }
@@ -323,17 +341,30 @@ export async function wrapSelectedWithPMark() {
   });
 }
 
+/** E标记：将选中区域包装为 ♂E<内容> 格式 */
+export async function wrapSelectedWithEMark() {
+  await Excel.run(async (context) => {
+    const range = context.workbook.getSelectedRange();
+    range.load("values");
+    await context.sync();
+
+    range.values = range.values.map(row => row.map(val => {
+      if (typeof val === "string" && val.startsWith("♂")) return val;
+      return val ? `♂E<${val}>` : "♂E<>";
+    }));
+    await context.sync();
+  });
+}
+
 /** 核心格式化功能 */
 export async function formatActiveSheet() {
   try {
     await Excel.run(async (context) => {
       const activeSheet = context.workbook.worksheets.getActiveWorksheet();
-      const workbookTables = context.workbook.tables;
       const range = activeSheet.getUsedRangeOrNullObject();
 
       activeSheet.load("name");
       activeSheet.showGridlines = false;
-      workbookTables.load("items/name");
       range.load(["values", "rowIndex", "columnIndex", "isNullObject"]);
 
       await context.sync();
@@ -350,17 +381,37 @@ export async function formatActiveSheet() {
         activeSheet.name
       );
 
-      const createdTableNames = new Set<string>();
+      const enumRanges: { startRow: number; endRow: number; startCol: number; endCol: number }[] = [];
+      for (const marker of markers) {
+        if (marker.type === 'E' || marker.type === 'ENUM') {
+          const configEnum = new ConfigEnum(marker);
+          if (configEnum.parse(range.values, range.rowIndex, range.columnIndex)) {
+            enumRanges.push({
+              startRow: configEnum.startRow,
+              endRow: configEnum.endRow,
+              startCol: configEnum.startCol,
+              endCol: configEnum.endCol,
+            });
+          }
+        }
+      }
+
       for (const marker of markers) {
         if (marker.type === 'T' || marker.type === 'TABLE') {
           const table = new ConfigTable(marker);
           const isValid = table.parse(range.values, range.rowIndex, range.columnIndex);
           if (isValid) {
-            table.format(activeSheet, workbookTables, createdTableNames);
+            table.format(activeSheet, enumRanges);
           }
         } else if (marker.type === 'P' || marker.type === 'PATH') {
           const configPath = new ConfigPath(marker);
           configPath.format(activeSheet);
+        } else if (marker.type === 'E' || marker.type === 'ENUM') {
+          const configEnum = new ConfigEnum(marker);
+          const isValid = configEnum.parse(range.values, range.rowIndex, range.columnIndex);
+          if (isValid) {
+            configEnum.format(activeSheet);
+          }
         }
       }
 

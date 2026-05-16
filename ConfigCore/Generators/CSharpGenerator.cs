@@ -20,7 +20,6 @@ namespace ConfigCore.Generators
 
 ";
 
-        // 👇 模板中加入了 $CLASS_COMMENT 占位符
         private const string ClassTemplate = @"#region auto_$CLASS_NAME
 $CLASS_COMMENTpublic sealed partial class $CLASS_NAME : ConfigDataBase<$CLASS_NAME>
 {
@@ -40,22 +39,43 @@ $PARSE_LOGIC
             string fileContent = EnsureFileAndHeaders(absoluteCodePath);
             int updatedCount = 0;
 
+            var knownEnumNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var knownTableNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var table in tables)
+            {
+                string className = (string)table.className;
+                bool isEnum = false;
+                try { isEnum = (bool)table.isEnum; } catch { }
+                if (isEnum)
+                    knownEnumNames.Add(className);
+                else
+                    knownTableNames.Add(className);
+            }
+
             foreach (var table in tables)
             {
                 string className = (string)table.className;
                 var fields = table.fields;
+                bool isEnum = false;
+                try { isEnum = (bool)table.isEnum; } catch { }
+                bool isFlag = false;
+                try { isFlag = (bool)table.isFlag; } catch { }
 
-                string classCode = GenerateClassCode(className, fields);
-
-                string regionPattern = $@"#region auto_{Regex.Escape(className)}[\s\S]*?#endregion";
-                if (Regex.IsMatch(fileContent, regionPattern))
+                string classCode;
+                if (isEnum)
                 {
-                    fileContent = Regex.Replace(fileContent, regionPattern, classCode.Trim());
+                    classCode = GenerateEnumCode(className, fields, isFlag);
                 }
                 else
                 {
-                    fileContent += "\n" + classCode.Trim() + "\n";
+                    classCode = GenerateClassCode(className, fields, knownEnumNames, knownTableNames);
                 }
+
+                string regionPattern = $@"#region auto_{Regex.Escape(className)}[\s\S]*?#endregion";
+                string toClean = classCode.Trim();
+                fileContent = Regex.Replace(fileContent, regionPattern, "").TrimEnd();
+                fileContent += "\n" + toClean + "\n";
                 updatedCount++;
             }
 
@@ -89,11 +109,12 @@ $PARSE_LOGIC
             return content;
         }
 
-        private static string GenerateClassCode(string className, IEnumerable<dynamic> fields)
+        private static string GenerateClassCode(string className, IEnumerable<dynamic> fields,
+            HashSet<string> knownEnumNames, HashSet<string> knownTableNames)
         {
             var declarations = new List<string>();
             var parseLogics = new List<string>();
-            var classComments = new List<string>(); // 收集类级别的全局注释
+            var classComments = new List<string>();
 
             parseLogics.Add("        this.id = br.ReadInt32();");
             parseLogics.Add("        this.key = br.ReadString();");
@@ -102,9 +123,8 @@ $PARSE_LOGIC
             {
                 string key = (string)field.key;
                 string baseType = (string)field.baseType;
-                string comment = (string)field.comment; // 获取传过来的注释
+                string comment = (string)field.comment;
 
-                // 🚨 核心拦截：如果是 id 或是 key 上的注释，提取到类级别！
                 if (key.ToLower() == "id" || key.ToLower() == "key")
                 {
                     if (!string.IsNullOrWhiteSpace(comment))
@@ -120,20 +140,19 @@ $PARSE_LOGIC
                     foreach (var d in field.delimiters) delimiters.Add((string)d);
                 }
 
-                string readMethod = GetReadMethod(baseType);
+                string readMethod = GetReadMethod(baseType, knownEnumNames, knownTableNames);
                 int rank = delimiters.Count;
-                bool isRef = baseType.StartsWith("c_", StringComparison.OrdinalIgnoreCase);
 
-                // 👇 生成紧凑的单行 XML <summary> 属性注释块
+                bool isRef = knownTableNames.Contains(baseType);
+
                 string summary = !string.IsNullOrWhiteSpace(comment)
                     ? $"    /// <summary> {comment.Trim()} </summary>\n"
                     : "";
 
-                if (rank == 0) // ========= 零维普通变量 =========
+                if (rank == 0)
                 {
                     if (isRef)
                     {
-                        // 👇 将 int 改为 string，将 .Get 改为 .ResolveRef
                         declarations.Add($"    private string _{key}_ref;\n{summary}    public {baseType} {key} => {baseType}.ResolveRef(_{key}_ref);");
                         parseLogics.Add($"        this._{key}_ref = {readMethod};");
                     }
@@ -143,16 +162,14 @@ $PARSE_LOGIC
                         parseLogics.Add($"        this.{key} = {readMethod};");
                     }
                 }
-                else // ========= 多维数组 =========
+                else
                 {
                     string arrayBrackets = string.Concat(Enumerable.Repeat("[]", rank));
-                    // 👇 后缀改为 _refs，基础类型改为 string
                     string backingFieldName = isRef ? $"_{key}_refs" : key;
                     string backingFieldType = (isRef ? "string" : baseType) + arrayBrackets;
 
                     if (isRef)
                     {
-                        // 👇 Select 里面调用 ResolveRef
                         if (rank == 1) declarations.Add($"    private {backingFieldType} {backingFieldName};\n{summary}    public List<{baseType}> {key} => {backingFieldName}?.Select(k => {baseType}.ResolveRef(k)).ToList();");
                         else if (rank == 2) declarations.Add($"    private {backingFieldType} {backingFieldName};\n{summary}    public List<List<{baseType}>> {key} => {backingFieldName}?.Select(row => row.Select(k => {baseType}.ResolveRef(k)).ToList()).ToList();");
                     }
@@ -163,14 +180,12 @@ $PARSE_LOGIC
 
                     StringBuilder parseSb = new StringBuilder();
                     parseSb.AppendLine("        {");
-                    // 👇 这里传入的 type 必须是 "string"
                     GenerateArrayParseRecursive(parseSb, $"this.{backingFieldName}", isRef ? "string" : baseType, rank, 0, "            ", readMethod);
                     parseSb.Append("        }");
                     parseLogics.Add(parseSb.ToString());
                 }
             }
 
-            // 👇 将 id 和 key 上收集到的注释合并，渲染成紧凑的类 summary
             string classCommentStr = classComments.Count > 0
                 ? "/// <summary> " + string.Join(" | ", classComments) + " </summary>\n"
                 : "";
@@ -178,13 +193,15 @@ $PARSE_LOGIC
             return ClassTemplate
                 .Replace("$CLASS_NAME", className)
                 .Replace("$CLASS_COMMENT", classCommentStr)
-                // 用 \n\n 拼接变量，让每个带注释的属性之间空出一行，保持 C# 工业级代码的美观度
                 .Replace("$PROPERTIES", string.Join("\n\n", declarations.Where(d => !string.IsNullOrEmpty(d))))
                 .Replace("$PARSE_LOGIC", string.Join("\n", parseLogics));
         }
 
-        private static string GetReadMethod(string baseType)
+        private static string GetReadMethod(string baseType, HashSet<string> knownEnumNames, HashSet<string> knownTableNames)
         {
+            bool isEnumType = knownEnumNames.Contains(baseType);
+            bool isRefType = knownTableNames.Contains(baseType);
+
             return baseType switch
             {
                 "int" => "br.ReadInt32()",
@@ -193,9 +210,8 @@ $PARSE_LOGIC
                 "bool" => "br.ReadBoolean()",
                 "long" => "br.ReadInt64()",
                 "double" => "br.ReadDouble()",
-                _ when baseType.StartsWith("e_", StringComparison.OrdinalIgnoreCase) => $"({baseType})br.ReadInt32()",
-                // 👇 将原本的 br.ReadInt32() 替换为 br.ReadString()
-                _ when baseType.StartsWith("c_", StringComparison.OrdinalIgnoreCase) => "br.ReadString()",
+                _ when isEnumType => $"({baseType})br.ReadInt32()",
+                _ when isRefType => "br.ReadString()",
                 _ => throw new Exception($"未识别的基础类型: {baseType}")
             };
         }
@@ -221,6 +237,82 @@ $PARSE_LOGIC
                 GenerateArrayParseRecursive(sb, nextFieldAccess, type, rank, currentDim + 1, indent + "    ", readMethod);
             }
             sb.AppendLine($"{indent}}}");
+        }
+
+        private const string EnumTemplate = @"#region auto_$ENUM_NAME
+$ENUM_COMMENT$FLAGS_ATTRIBUTEpublic enum $ENUM_NAME
+{
+$MEMBERS
+}
+#endregion";
+
+        private static string GenerateEnumCode(string enumName, IEnumerable<dynamic> fields, bool isFlag)
+        {
+            var classComments = new List<string>();
+            var memberLines = new List<string>();
+            int autoBitIndex = -1;
+
+            foreach (var field in fields)
+            {
+                string key = (string)field.key;
+                string comment = (string)field.comment;
+                string value = "";
+                try { value = (string)field.value ?? ""; } catch { }
+
+                if (key.ToLower() == "id" || key.ToLower() == "key")
+                {
+                    if (!string.IsNullOrWhiteSpace(comment))
+                    {
+                        classComments.Add(comment.Trim());
+                    }
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    if (!string.IsNullOrWhiteSpace(comment))
+                    {
+                        memberLines.Add($"    /// <summary> {comment.Trim()} </summary>");
+                    }
+                    memberLines.Add($"    {key} = {value},");
+                }
+                else if (isFlag)
+                {
+                    if (!string.IsNullOrWhiteSpace(comment))
+                    {
+                        memberLines.Add($"    /// <summary> {comment.Trim()} </summary>");
+                    }
+                    autoBitIndex++;
+                    if (autoBitIndex == 0)
+                    {
+                        memberLines.Add($"    {key} = 0,");
+                    }
+                    else
+                    {
+                        memberLines.Add($"    {key} = 1 << {autoBitIndex - 1},");
+                    }
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(comment))
+                    {
+                        memberLines.Add($"    /// <summary> {comment.Trim()} </summary>");
+                    }
+                    memberLines.Add($"    {key},");
+                }
+            }
+
+            string classCommentStr = classComments.Count > 0
+                ? "/// <summary> " + string.Join(" | ", classComments) + " </summary>\n"
+                : "";
+
+            string flagsAttr = isFlag ? "[System.Flags]\n" : "";
+
+            return EnumTemplate
+                .Replace("$ENUM_NAME", enumName)
+                .Replace("$ENUM_COMMENT", classCommentStr)
+                .Replace("$FLAGS_ATTRIBUTE", flagsAttr)
+                .Replace("$MEMBERS", string.Join("\n", memberLines));
         }
     }
 }

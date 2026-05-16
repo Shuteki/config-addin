@@ -148,6 +148,8 @@ namespace ConfigCore.Services
                         foreach (var table in tablesProp.EnumerateArray())
                         {
                             string className = table.TryGetProperty("className", out var cnProp) ? cnProp.GetString() ?? "" : "";
+                            bool isEnum = table.TryGetProperty("isEnum", out var ieProp) && ieProp.GetBoolean();
+                            bool isFlag = table.TryGetProperty("isFlag", out var ifProp) && ifProp.GetBoolean();
                             var fields = new List<dynamic>();
                             var dataRows = new List<dynamic>();
 
@@ -169,6 +171,7 @@ namespace ConfigCore.Services
                                     string rawType = field.TryGetProperty("rawType", out var rt) ? rt.GetString() ?? "" : "";
                                     string baseType = field.TryGetProperty("baseType", out var bt) ? bt.GetString() ?? "" : "";
                                     string comment = field.TryGetProperty("comment", out var cmt) ? cmt.GetString() ?? "" : "";
+                                    string value = field.TryGetProperty("value", out var vp) ? vp.GetString() ?? "" : "";
 
                                     var delimiters = new List<string>();
                                     if (field.TryGetProperty("delimiters", out var ds) && ds.ValueKind == JsonValueKind.Array)
@@ -176,7 +179,7 @@ namespace ConfigCore.Services
                                         foreach (var d in ds.EnumerateArray()) delimiters.Add(d.GetString() ?? "");
                                     }
 
-                                    fields.Add(new { key = realKey, rawType, baseType, delimiters, comment, defaultValue });
+                                    fields.Add(new { key = realKey, rawType, baseType, delimiters, comment, defaultValue, value });
                                 }
                             }
 
@@ -196,7 +199,7 @@ namespace ConfigCore.Services
                                 }
                             }
 
-                            tables.Add(new { className, fields, dataRows });
+                            tables.Add(new { className, fields, dataRows, isEnum, isFlag });
                         }
                     }
                 }
