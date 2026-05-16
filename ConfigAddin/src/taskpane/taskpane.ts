@@ -225,26 +225,17 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
               if (className && className.trim()) {
                 const fieldInfos = TypeParser.parse(table.keys, table.types);
 
-                const startRow = table.startRow;
-                const dataStartRow = startRow + 3; // 数据从 T 标记下方的第 3 行开始
-
-                // 👇【核心修复】过滤空行：只要有一列有值，就认为是有效行
-                const rawDataRows = range.values.slice(dataStartRow);
-                const validDataRows = rawDataRows.filter(row => {
-                  return row.some(cell => cell !== null && cell !== undefined && cell.toString().trim() !== "");
-                });
-
+                // 👇【彻底拨乱反正】：不要使用错误的 slice 截取整张表，直接信任 ConfigTable.parse 探测出来的完美数据边界！
                 tables.push({
                   className: className.trim(),
                   fields: fieldInfos.map((f, idx) => ({
-                    // 👇 【核心破案点】：直接将原始的 key 文本（包含 =默认值）发给后端！
                     key: table.keys[idx], 
                     rawType: f.rawType,
                     baseType: f.baseType,
                     delimiters: f.delimiters,
-                    comment: table.comments[idx] || "" // 👇 把注释一起打包发给后端
+                    comment: table.comments[idx] || "" 
                   })),
-                  dataRows: validDataRows
+                  dataRows: table.dataRows 
                 });
               }
             }

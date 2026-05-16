@@ -17,14 +17,23 @@ namespace ConfigCore.Generators
                 string className = table.className?.ToString();
                 if (string.IsNullOrEmpty(className)) continue;
 
-                string filePath = Path.Combine(exportDir, $"{className}.bytes");
-                
                 var fields = table.fields as IEnumerable<dynamic>;
                 var dataRows = table.dataRows as IEnumerable<dynamic>;
                 if (fields == null || dataRows == null) continue;
 
                 var fieldsList = fields.ToList();
                 var rowList = dataRows.ToList();
+
+                // 🚨 安全拦截无数据表：只跳过，绝对不执行任何删除操作！
+                if (rowList.Count == 0)
+                {
+                    Console.ForegroundColor = ConsoleColor.Yellow;
+                    Console.WriteLine($"[数据导出] ⚠️ 表 {className} 没有有效数据，已跳过生成。");
+                    Console.ResetColor();
+                    continue; 
+                }
+
+                string filePath = Path.Combine(exportDir, $"{className}.bytes");
 
                 // 🔍 1. 扫描检索 Excel 中是否显式给出了 id 列或 key 列所在的索引位置
                 int idColIndex = -1;
@@ -48,14 +57,14 @@ namespace ConfigCore.Generators
                         var cellArray = (row as IEnumerable<dynamic>)?.Select(x => x?.ToString() ?? "").ToArray() ?? Array.Empty<string>();
                         
                         // 🚀 2. 智能计算当前行的 ID
-                        int rowId = i; // 默认：如果没有显示给出 id，从 0 开始根据行号累加
+                        int rowId = i; 
                         if (idColIndex >= 0 && idColIndex < cellArray.Length && !string.IsNullOrWhiteSpace(cellArray[idColIndex]))
                         {
                             int.TryParse(cellArray[idColIndex].Trim(), out rowId);
                         }
 
                         // 🚀 3. 智能计算当前行的 Key
-                        string rowKey = rowId.ToString(); // 默认：如果没有显示给出 key，使用 id.ToString()
+                        string rowKey = rowId.ToString(); 
                         if (keyColIndex >= 0 && keyColIndex < cellArray.Length && !string.IsNullOrWhiteSpace(cellArray[keyColIndex]))
                         {
                             string rawKeyValue = cellArray[keyColIndex].Trim();
@@ -72,7 +81,6 @@ namespace ConfigCore.Generators
                         // 📊 5. 遍历写入其他常规业务数据列
                         for (int c = 0; c < fieldsList.Count; c++)
                         {
-                            // 如果当前的列是显式指定的 id 或 key，直接略过（因为上面已经作为前置项优先写入了）
                             if (c == idColIndex || c == keyColIndex) continue;
 
                             var field = fieldsList[c];
@@ -129,7 +137,6 @@ namespace ConfigCore.Generators
             bool isRef = baseType.StartsWith("c_", StringComparison.OrdinalIgnoreCase);
             bool isEnum = baseType.StartsWith("e_", StringComparison.OrdinalIgnoreCase);
 
-            // 🚨 isRef 移出了这里
             if (isEnum || baseType == "int")
             {
                 bw.Write(int.TryParse(value, out int v) ? v : 0);
@@ -138,7 +145,6 @@ namespace ConfigCore.Generators
             {
                 bw.Write(float.TryParse(value, out float v) ? v : 0f);
             }
-            // 👇 isRef 加入了 string 阵营！无论是 "a" 还是 "0"，都原样保存
             else if (isRef || baseType == "string")
             {
                 bw.Write(value);
