@@ -5,10 +5,6 @@ namespace ConfigCore.Generators
 {
     public static class CSharpGenerator
     {
-        // ==========================================
-        // 1. 基础文本模板 (Templates)
-        // ==========================================
-
         private static readonly string[] RequiredUsings =
         {
             "using System;",
@@ -18,30 +14,29 @@ namespace ConfigCore.Generators
         };
 
         private static readonly string FileHeaderTemplate =
-            string.Join("\n", RequiredUsings) + @" 
+            string.Join("\n", RequiredUsings) + @"
 
-// 此文件由配置表插件自动生成
-// 请勿手动修改 #region auto_* 块中的内容
+// 此文件由配置表插件自动生成，请勿手动修改
 
 ";
 
-        private const string ClassTemplate = @"    #region auto_$CLASS_NAME
-    public sealed partial class $CLASS_NAME : ConfigDataBase<$CLASS_NAME>
-    { 
-        public $CLASS_NAME() { } 
- 
-$PROPERTIES 
- 
-        public override void Parse(BinaryReader br) 
-        { 
-$PARSE_LOGIC 
-        } 
-    } 
-    #endregion";
+        // ==========================================
+        // 1. 基础文本模板 (Templates)
+        // ==========================================
+        private const string ClassTemplate = @"#region auto_$CLASS_NAME
+public sealed partial class $CLASS_NAME : ConfigDataBase<$CLASS_NAME>
+{
+    private $CLASS_NAME() { }
 
-        // ==========================================
-        // 2. 核心对外接口：更新代码文件
-        // ==========================================
+$PROPERTIES
+
+    public override void Parse(BinaryReader br)
+    {
+$PARSE_LOGIC
+    }
+}
+#endregion";
+
         public static int UpdateCodeFile(string absoluteCodePath, IEnumerable<dynamic> tables)
         {
             string fileContent = EnsureFileAndHeaders(absoluteCodePath);
@@ -52,10 +47,8 @@ $PARSE_LOGIC
                 string className = (string)table.className;
                 var fields = table.fields;
 
-                // 组装单个类的完整代码
                 string classCode = GenerateClassCode(className, fields);
 
-                // 正则替换或追加
                 string regionPattern = $@"#region auto_{Regex.Escape(className)}[\s\S]*?#endregion";
                 if (Regex.IsMatch(fileContent, regionPattern))
                 {
@@ -63,18 +56,16 @@ $PARSE_LOGIC
                 }
                 else
                 {
-                    fileContent += "\n" + classCode;
+                    // 确保新的类生成时上下都有空行分隔
+                    fileContent += "\n" + classCode.Trim() + "\n";
                 }
                 updatedCount++;
             }
 
-            File.WriteAllText(absoluteCodePath, fileContent);
+            File.WriteAllText(absoluteCodePath, fileContent.TrimEnd() + "\n");
             return updatedCount;
         }
 
-        // ==========================================
-        // 3. 内部组装与解析逻辑
-        // ==========================================
         private static string EnsureFileAndHeaders(string path)
         {
             if (!File.Exists(path))
@@ -87,11 +78,19 @@ $PARSE_LOGIC
 
             string content = File.ReadAllText(path);
 
+            // 1. 检查并补齐缺少的命名空间
             var missingUsings = RequiredUsings.Where(u => !content.Contains(u)).ToList();
-
             if (missingUsings.Count > 0)
             {
                 content = string.Join("\n", missingUsings) + "\n" + content;
+            }
+
+            // 2. 👇【核心修复】：检查并补齐自动生成提示注释
+            string headerComment = "// 此文件由配置表插件自动生成，请勿手动修改";
+            if (!content.Contains(headerComment))
+            {
+                // 如果文件里没有这行注释，直接优雅地强行注入到文件最顶端
+                content = headerComment + "\n" + content.TrimStart();
             }
 
             return content;
@@ -106,24 +105,30 @@ $PARSE_LOGIC
             {
                 string key = (string)field.key;
                 string baseType = (string)field.baseType;
-                List<string> delimiters = (List<string>)field.delimiters;
+
+                // 安全提取 delimiters
+                List<string> delimiters = new List<string>();
+                if (field.delimiters != null)
+                {
+                    foreach (var d in field.delimiters) delimiters.Add((string)d);
+                }
 
                 bool isIdOrKey = (key.ToLower() == "id" || key.ToLower() == "key");
                 string readMethod = GetReadMethod(baseType);
                 int rank = delimiters.Count;
                 bool isRef = baseType.StartsWith("c_", StringComparison.OrdinalIgnoreCase);
 
-                if (rank == 0) // ========= 零维变量 =========
+                if (rank == 0) // ========= 零维普通变量 =========
                 {
                     if (isRef)
                     {
-                        declarations.Add($"        private int _{key}_id;\n        public {baseType} {key} => {baseType}.Get(_{key}_id);");
-                        parseLogics.Add($"            this._{key}_id = {readMethod};");
+                        declarations.Add($"    private int _{key}_id;\n    public {baseType} {key} => {baseType}.Get(_{key}_id);");
+                        parseLogics.Add($"        this._{key}_id = {readMethod};");
                     }
                     else
                     {
-                        if (!isIdOrKey) declarations.Add($"        public {baseType} {key} {{ get; private set; }}");
-                        parseLogics.Add($"            this.{key} = {readMethod};");
+                        if (!isIdOrKey) declarations.Add($"    public {baseType} {key} {{ get; private set; }}");
+                        parseLogics.Add($"        this.{key} = {readMethod};");
                     }
                 }
                 else // ========= 多维数组 =========
@@ -134,25 +139,24 @@ $PARSE_LOGIC
 
                     if (isRef)
                     {
-                        declarations.Add($"        private {backingFieldType} {backingFieldName};");
-                        if (rank == 1) declarations.Add($"        public List<{baseType}> {key} => {backingFieldName}?.Select(id => {baseType}.Get(id)).ToList();");
-                        else if (rank == 2) declarations.Add($"        public List<List<{baseType}>> {key} => {backingFieldName}?.Select(row => row.Select(id => {baseType}.Get(id)).ToList()).ToList();");
+                        declarations.Add($"    private {backingFieldType} {backingFieldName};");
+                        if (rank == 1) declarations.Add($"    public List<{baseType}> {key} => {backingFieldName}?.Select(id => {baseType}.Get(id)).ToList();");
+                        else if (rank == 2) declarations.Add($"    public List<List<{baseType}>> {key} => {backingFieldName}?.Select(row => row.Select(id => {baseType}.Get(id)).ToList()).ToList();");
                     }
                     else
                     {
-                        declarations.Add($"        public {backingFieldType} {key} {{ get; private set; }}");
+                        declarations.Add($"    public {backingFieldType} {key} {{ get; private set; }}");
                     }
 
-                    // 数组解析逻辑由于涉及到多层嵌套的for循环，依然使用递归拼接最为稳妥
                     StringBuilder parseSb = new StringBuilder();
-                    parseSb.AppendLine("            {");
-                    GenerateArrayParseRecursive(parseSb, $"this.{backingFieldName}", isRef ? "int" : baseType, rank, 0, "                ", readMethod);
-                    parseSb.Append("            }");
+                    // 🔥【排版修复 2】：严格遵守 8 空格起点
+                    parseSb.AppendLine("        {");
+                    GenerateArrayParseRecursive(parseSb, $"this.{backingFieldName}", isRef ? "int" : baseType, rank, 0, "            ", readMethod); // 传入 12 个空格的基准缩进
+                    parseSb.Append("        }");
                     parseLogics.Add(parseSb.ToString());
                 }
             }
 
-            // 【核心】将组装好的片段塞入基础模板
             return ClassTemplate
                 .Replace("$CLASS_NAME", className)
                 .Replace("$PROPERTIES", string.Join("\n", declarations.Where(d => !string.IsNullOrEmpty(d))))
@@ -181,11 +185,8 @@ $PARSE_LOGIC
             string indexVar = "i" + currentDim;
 
             sb.AppendLine($"{indent}int {lenVar} = br.ReadInt32();");
-
-            // 👇 【核心修复】：将长度变量 {lenVar} 紧贴着基础类型，剩余的 [] 作为后缀拼在后面
             string arraySuffix = string.Concat(Enumerable.Repeat("[]", rank - currentDim - 1));
             sb.AppendLine($"{indent}{fieldAccess} = new {type}[{lenVar}]{arraySuffix};");
-
             sb.AppendLine($"{indent}for (int {indexVar} = 0; {indexVar} < {lenVar}; {indexVar}++)");
             sb.AppendLine($"{indent}{{");
 
@@ -196,8 +197,10 @@ $PARSE_LOGIC
             }
             else
             {
+                // 每一层嵌套递归增加 4 个空格
                 GenerateArrayParseRecursive(sb, nextFieldAccess, type, rank, currentDim + 1, indent + "    ", readMethod);
             }
+            // 完美对齐当前层级的闭合大括号
             sb.AppendLine($"{indent}}}");
         }
     }

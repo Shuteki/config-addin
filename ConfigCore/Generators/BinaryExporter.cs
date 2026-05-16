@@ -1,4 +1,7 @@
-using System.IO.Compression; // 引入官方压缩库
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 
 namespace ConfigCore.Generators
 {
@@ -20,12 +23,12 @@ namespace ConfigCore.Generators
                 var dataRows = table.dataRows as IEnumerable<dynamic>;
                 if (fields == null || dataRows == null) continue;
 
-                // 1. 写入二进制数据到当前的 .bytes 文件
+                // ⚡ 核心逻辑：直接写入纯净的高性能二进制 .bytes 文件
                 using (var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write))
                 using (var bw = new BinaryWriter(fs))
                 {
                     var rowList = dataRows.ToList();
-                    bw.Write(rowList.Count); 
+                    bw.Write(rowList.Count); // 写入总行数
 
                     foreach (var row in rowList)
                     {
@@ -50,19 +53,7 @@ namespace ConfigCore.Generators
                 }
                 
                 count++;
-
-                // ====================================================================
-                // 🔥【精准触达】：单表独立 ZIP 压缩（只针对本次生成的表进行压缩打包）
-                // ====================================================================
-                string singleZipPath = Path.Combine(exportDir, $"{className}.zip");
-                if (File.Exists(singleZipPath)) File.Delete(singleZipPath); // 擦除旧包
-                
-                using (var archive = ZipFile.Open(singleZipPath, ZipArchiveMode.Create))
-                {
-                    // 把刚刚生成的单个 bytes 文件塞进专属的 zip 里
-                    archive.CreateEntryFromFile(filePath, $"{className}.bytes");
-                }
-                Console.WriteLine($"[数据导出] ⚡ 独立压缩完成: {className}.zip");
+                Console.WriteLine($"[数据导出] 📊 二进制数据文件生成成功: {className}.bytes");
             }
 
             return count;
