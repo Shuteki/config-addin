@@ -13,9 +13,18 @@
         <h2>正在加载...</h2>
     </section>
     <main id="app-body" style="display: none;">
-        <button id="hello-btn" class="my-custom-btn">
-            点击显示 Hello
-        </button>
+        <button id="format-btn" class="ms-Button">格式化</button>
+        <button id="wrap-t-btn" class="ms-Button">T标记</button>
+        <button id="wrap-p-btn" class="ms-Button">P标记</button>
+        <button id="browse-code-btn" class="ms-Button">配置代码路径</button>
+        <button id="browse-export-btn" class="ms-Button">配置数据路径</button>
+        <button id="gen-current-btn" class="ms-Button">生成本页</button>
+        <button id="gen-workbook-btn" class="ms-Button">生成工作簿</button>
+        <button id="test-rpc-btn" class="ms-Button">测试 RPC 连接</button>
+        
+        <div id="status-container" style="margin-top: 20px; padding: 10px; border-top: 1px solid #ddd;">
+            <p id="status-text" style="font-size: 12px; color: #666; word-break: break-all; margin: 0;">就绪</p>
+        </div>
     </main>
 </body>
 </html>

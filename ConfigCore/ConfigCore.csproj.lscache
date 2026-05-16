@@ -55,6 +55,8 @@ TemporaryDependencyNodeTargetIdentifier=net10.0
 /warnaserror+:NU1605,SYSLIB0011
 
 [sourceFiles]
+Generator/CSharpGenerator.cs
+Models/IpcModels.cs
 obj/Debug/net10.0/
  .NETCoreApp,Version=v10.0.AssemblyAttributes.cs
  ConfigCore.AssemblyInfo.cs
@@ -371,6 +373,46 @@ Program.cs
  System.Xml.XPath.dll
  System.Xml.XPath.XDocument.dll
  WindowsBase.dll
+<NUGET>/
+ microsoft.win32.registry.accesscontrol/10.0.8/lib/net10.0/Microsoft.Win32.Registry.AccessControl.dll
+ microsoft.win32.systemevents/10.0.8/lib/net10.0/Microsoft.Win32.SystemEvents.dll
+ nativefiledialogsharp/0.5.0/lib/netstandard2.0/NativeFileDialogSharp.dll
+ system.codedom/10.0.8/lib/net10.0/System.CodeDom.dll
+ system.componentmodel.composition.registration/10.0.8/lib/net10.0/System.ComponentModel.Composition.Registration.dll
+ system.componentmodel.composition/10.0.8/lib/net10.0/System.ComponentModel.Composition.dll
+ system.configuration.configurationmanager/10.0.8/lib/net10.0/System.Configuration.ConfigurationManager.dll
+ system.data.odbc/10.0.8/lib/net10.0/System.Data.Odbc.dll
+ system.data.oledb/10.0.8/lib/net10.0/System.Data.OleDb.dll
+ system.data.sqlclient/4.9.1/lib/net8.0/System.Data.SqlClient.dll
+ system.diagnostics.performancecounter/10.0.8/lib/net10.0/System.Diagnostics.PerformanceCounter.dll
+ system.directoryservices.accountmanagement/10.0.8/lib/net10.0/System.DirectoryServices.AccountManagement.dll
+ system.directoryservices.protocols/10.0.8/lib/net10.0/System.DirectoryServices.Protocols.dll
+ system.directoryservices/10.0.8/lib/net10.0/System.DirectoryServices.dll
+ system.drawing.common/10.0.8/lib/net10.0/
+  System.Drawing.Common.dll
+  System.Private.Windows.Core.dll
+  System.Private.Windows.GdiPlus.dll
+ system.io.packaging/10.0.8/lib/net10.0/System.IO.Packaging.dll
+ system.io.ports/10.0.8/lib/net10.0/System.IO.Ports.dll
+ system.management/10.0.8/lib/net10.0/System.Management.dll
+ system.reflection.context/10.0.8/lib/net10.0/System.Reflection.Context.dll
+ system.runtime.caching/10.0.8/lib/net10.0/System.Runtime.Caching.dll
+ system.security.cryptography.pkcs/10.0.8/lib/net10.0/System.Security.Cryptography.Pkcs.dll
+ system.security.cryptography.protecteddata/10.0.8/lib/net10.0/System.Security.Cryptography.ProtectedData.dll
+ system.security.permissions/10.0.8/lib/net10.0/System.Security.Permissions.dll
+ system.servicemodel.http/8.1.2/ref/net8.0/System.ServiceModel.Http.dll
+ system.servicemodel.netframingbase/8.1.2/ref/net8.0/System.ServiceModel.NetFramingBase.dll
+ system.servicemodel.nettcp/8.1.2/ref/net8.0/System.ServiceModel.NetTcp.dll
+ system.servicemodel.primitives/8.1.2/ref/net8.0/
+  System.ServiceModel.dll
+  System.ServiceModel.Duplex.dll
+  System.ServiceModel.Primitives.dll
+  System.ServiceModel.Security.dll
+ system.servicemodel.syndication/10.0.8/lib/net10.0/System.ServiceModel.Syndication.dll
+ system.serviceprocess.servicecontroller/10.0.8/lib/net10.0/System.ServiceProcess.ServiceController.dll
+ system.speech/10.0.8/lib/net10.0/System.Speech.dll
+ system.web.services.description/8.1.2/ref/netstandard2.0/System.Web.Services.Description.dll
+ system.windows.extensions/10.0.8/lib/net10.0/System.Windows.Extensions.dll
 
 [analyzerReferences]
 <DOTNET>/packs/Microsoft.AspNetCore.App.Ref/10.0.6/analyzers/dotnet/cs/
