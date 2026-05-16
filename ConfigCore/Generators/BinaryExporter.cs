@@ -23,31 +23,69 @@ namespace ConfigCore.Generators
                 var dataRows = table.dataRows as IEnumerable<dynamic>;
                 if (fields == null || dataRows == null) continue;
 
-                // ⚡ 核心逻辑：直接写入纯净的高性能二进制 .bytes 文件
+                var fieldsList = fields.ToList();
+                var rowList = dataRows.ToList();
+
+                // 🔍 1. 扫描检索 Excel 中是否显式给出了 id 列或 key 列所在的索引位置
+                int idColIndex = -1;
+                int keyColIndex = -1;
+                for (int c = 0; c < fieldsList.Count; c++)
+                {
+                    string fKey = fieldsList[c].key?.ToString().ToLower();
+                    if (fKey == "id") idColIndex = c;
+                    if (fKey == "key") keyColIndex = c;
+                }
+
+                // ⚡ 核心逻辑：写入纯净的高性能二进制 .bytes 文件
                 using (var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write))
                 using (var bw = new BinaryWriter(fs))
                 {
-                    var rowList = dataRows.ToList();
                     bw.Write(rowList.Count); // 写入总行数
 
-                    foreach (var row in rowList)
+                    for (int i = 0; i < rowList.Count; i++)
                     {
+                        var row = rowList[i];
                         var cellArray = (row as IEnumerable<dynamic>)?.Select(x => x?.ToString() ?? "").ToArray() ?? Array.Empty<string>();
                         
-                        int colIndex = 0;
-                        foreach (var field in fields)
+                        // 🚀 2. 智能计算当前行的 ID
+                        int rowId = i; // 默认：如果没有显示给出 id，从 0 开始根据行号累加
+                        if (idColIndex >= 0 && idColIndex < cellArray.Length && !string.IsNullOrWhiteSpace(cellArray[idColIndex]))
                         {
+                            int.TryParse(cellArray[idColIndex].Trim(), out rowId);
+                        }
+
+                        // 🚀 3. 智能计算当前行的 Key
+                        string rowKey = rowId.ToString(); // 默认：如果没有显示给出 key，使用 id.ToString()
+                        if (keyColIndex >= 0 && keyColIndex < cellArray.Length && !string.IsNullOrWhiteSpace(cellArray[keyColIndex]))
+                        {
+                            string rawKeyValue = cellArray[keyColIndex].Trim();
+                            if (!string.IsNullOrWhiteSpace(rawKeyValue))
+                            {
+                                rowKey = rawKeyValue;
+                            }
+                        }
+
+                        // 💥 4. 先发制人！将对齐的主键数据首先敲进二进制流的最前端
+                        bw.Write(rowId);
+                        bw.Write(rowKey);
+
+                        // 📊 5. 遍历写入其他常规业务数据列
+                        for (int c = 0; c < fieldsList.Count; c++)
+                        {
+                            // 如果当前的列是显式指定的 id 或 key，直接略过（因为上面已经作为前置项优先写入了）
+                            if (c == idColIndex || c == keyColIndex) continue;
+
+                            var field = fieldsList[c];
                             string baseType = field.baseType?.ToString() ?? "";
                             string[] delimiters = (field.delimiters as IEnumerable<string>)?.ToArray() ?? Array.Empty<string>();
                             
                             string defaultValue = "";
                             try { defaultValue = field.defaultValue?.ToString() ?? ""; } catch { }
 
-                            string cellValue = colIndex < cellArray.Length ? cellArray[colIndex] : "";
+                            string cellValue = c < cellArray.Length ? cellArray[c] : "";
                             if (string.IsNullOrWhiteSpace(cellValue)) cellValue = defaultValue;
 
                             WriteField(bw, baseType, delimiters, 0, cellValue);
-                            colIndex++;
                         }
                     }
                 }

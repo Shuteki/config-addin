@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -20,9 +24,6 @@ namespace ConfigCore.Generators
 
 ";
 
-        // ==========================================
-        // 1. 基础文本模板 (Templates)
-        // ==========================================
         private const string ClassTemplate = @"#region auto_$CLASS_NAME
 public sealed partial class $CLASS_NAME : ConfigDataBase<$CLASS_NAME>
 {
@@ -56,7 +57,6 @@ $PARSE_LOGIC
                 }
                 else
                 {
-                    // 确保新的类生成时上下都有空行分隔
                     fileContent += "\n" + classCode.Trim() + "\n";
                 }
                 updatedCount++;
@@ -77,19 +77,15 @@ $PARSE_LOGIC
             }
 
             string content = File.ReadAllText(path);
-
-            // 1. 检查并补齐缺少的命名空间
             var missingUsings = RequiredUsings.Where(u => !content.Contains(u)).ToList();
             if (missingUsings.Count > 0)
             {
                 content = string.Join("\n", missingUsings) + "\n" + content;
             }
 
-            // 2. 👇【核心修复】：检查并补齐自动生成提示注释
             string headerComment = "// 此文件由配置表插件自动生成，请勿手动修改";
             if (!content.Contains(headerComment))
             {
-                // 如果文件里没有这行注释，直接优雅地强行注入到文件最顶端
                 content = headerComment + "\n" + content.TrimStart();
             }
 
@@ -101,19 +97,28 @@ $PARSE_LOGIC
             var declarations = new List<string>();
             var parseLogics = new List<string>();
 
+            // 🔥【终极铁律】：不管 Excel 怎么配，C# 读取端的最前方永远雷打不动最先读取 id 和 key
+            parseLogics.Add("        this.id = br.ReadInt32();");
+            parseLogics.Add("        this.key = br.ReadString();");
+
             foreach (var field in fields)
             {
                 string key = (string)field.key;
                 string baseType = (string)field.baseType;
 
-                // 安全提取 delimiters
+                // 🚨【核心拦截】：如果 Excel 中显式给出了 id 或 key 列，跳过常规的声明和循环读取逻辑
+                // 因为它们作为继承自 ConfigDataBase 的固有主键，已经在上面被我们强制读取和赋值了
+                if (key.ToLower() == "id" || key.ToLower() == "key")
+                {
+                    continue;
+                }
+
                 List<string> delimiters = new List<string>();
                 if (field.delimiters != null)
                 {
                     foreach (var d in field.delimiters) delimiters.Add((string)d);
                 }
 
-                bool isIdOrKey = (key.ToLower() == "id" || key.ToLower() == "key");
                 string readMethod = GetReadMethod(baseType);
                 int rank = delimiters.Count;
                 bool isRef = baseType.StartsWith("c_", StringComparison.OrdinalIgnoreCase);
@@ -127,7 +132,7 @@ $PARSE_LOGIC
                     }
                     else
                     {
-                        if (!isIdOrKey) declarations.Add($"    public {baseType} {key} {{ get; private set; }}");
+                        declarations.Add($"    public {baseType} {key} {{ get; private set; }}");
                         parseLogics.Add($"        this.{key} = {readMethod};");
                     }
                 }
@@ -149,9 +154,8 @@ $PARSE_LOGIC
                     }
 
                     StringBuilder parseSb = new StringBuilder();
-                    // 🔥【排版修复 2】：严格遵守 8 空格起点
                     parseSb.AppendLine("        {");
-                    GenerateArrayParseRecursive(parseSb, $"this.{backingFieldName}", isRef ? "int" : baseType, rank, 0, "            ", readMethod); // 传入 12 个空格的基准缩进
+                    GenerateArrayParseRecursive(parseSb, $"this.{backingFieldName}", isRef ? "int" : baseType, rank, 0, "            ", readMethod);
                     parseSb.Append("        }");
                     parseLogics.Add(parseSb.ToString());
                 }
@@ -197,10 +201,8 @@ $PARSE_LOGIC
             }
             else
             {
-                // 每一层嵌套递归增加 4 个空格
                 GenerateArrayParseRecursive(sb, nextFieldAccess, type, rank, currentDim + 1, indent + "    ", readMethod);
             }
-            // 完美对齐当前层级的闭合大括号
             sb.AppendLine($"{indent}}}");
         }
     }
