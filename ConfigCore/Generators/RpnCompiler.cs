@@ -7,7 +7,7 @@ namespace ConfigCore.Generators
 {
     public static class RpnCompiler
     {
-        private enum TokenType { Number, Identifier, Operator, LParen, RParen, Comma }
+        private enum TokenType { Number, Identifier, Operator, LParen, RParen, Comma, StringLiteral }
 
         private readonly struct Token
         {
@@ -30,6 +30,8 @@ namespace ConfigCore.Generators
 
             var tokens = Tokenize(expression);
             var opStack = new Stack<Token>();
+            var parenOutputSentinel = new Stack<int>();
+            var parenCommaCount = new Stack<int>();
 
             for (int i = 0; i < tokens.Count; i++)
             {
@@ -44,6 +46,14 @@ namespace ConfigCore.Generators
                             output.Add(new RpnInstruction { OpCode = RpnOpCode.PushNumber, Value = 0f });
                         break;
 
+                    case TokenType.StringLiteral:
+                        {
+                            int hash = RpnInstruction.HashString(token.Value.ToUpperInvariant());
+                            float f = BitConverter.Int32BitsToSingle(hash);
+                            output.Add(new RpnInstruction { OpCode = RpnOpCode.PushNumber, Value = f });
+                        }
+                        break;
+
                     case TokenType.Identifier:
                         if (i + 1 < tokens.Count && tokens[i + 1].Type == TokenType.LParen)
                         {
@@ -54,7 +64,7 @@ namespace ConfigCore.Generators
                             output.Add(new RpnInstruction
                             {
                                 OpCode = RpnOpCode.LoadVar,
-                                StringHash = RpnInstruction.HashString(token.Value)
+                                StringHash = RpnInstruction.HashString(token.Value.ToUpperInvariant())
                             });
                         }
                         break;
@@ -62,6 +72,8 @@ namespace ConfigCore.Generators
                     case TokenType.Comma:
                         while (opStack.Count > 0 && opStack.Peek().Type != TokenType.LParen)
                             EmitOperator(opStack.Pop(), output);
+                        if (parenCommaCount.Count > 0)
+                            parenCommaCount.Push(parenCommaCount.Pop() + 1);
                         break;
 
                     case TokenType.Operator:
@@ -77,6 +89,11 @@ namespace ConfigCore.Generators
                         break;
 
                     case TokenType.LParen:
+                        if (opStack.Count > 0 && opStack.Peek().Type == TokenType.Identifier)
+                        {
+                            parenOutputSentinel.Push(output.Count);
+                            parenCommaCount.Push(0);
+                        }
                         opStack.Push(token);
                         break;
 
@@ -87,7 +104,14 @@ namespace ConfigCore.Generators
                         if (opStack.Count > 0 && opStack.Peek().Type == TokenType.Identifier)
                         {
                             Token func = opStack.Pop();
-                            EmitFunction(func, output);
+                            int argCount = 0;
+                            if (parenOutputSentinel.Count > 0 && parenCommaCount.Count > 0)
+                            {
+                                int sentinel = parenOutputSentinel.Pop();
+                                int commas = parenCommaCount.Pop();
+                                argCount = (output.Count > sentinel) ? commas + 1 : 0;
+                            }
+                            EmitFunction(func, output, argCount);
                         }
                         break;
                 }
@@ -122,7 +146,7 @@ namespace ConfigCore.Generators
             }
         }
 
-        private static void EmitFunction(Token funcToken, List<RpnInstruction> output)
+        private static void EmitFunction(Token funcToken, List<RpnInstruction> output, int argCount)
         {
             string name = funcToken.Value.ToUpperInvariant();
 
@@ -144,7 +168,6 @@ namespace ConfigCore.Generators
                 case "RAND_MIN_MAX": output.Add(new RpnInstruction { OpCode = RpnOpCode.Rand_Min_Max }); break;
                 default:
                     {
-                        int argCount = 0;
                         output.Add(new RpnInstruction
                         {
                             OpCode = RpnOpCode.CallCustomMethod,
@@ -191,6 +214,12 @@ namespace ConfigCore.Generators
                 if (char.IsLetter(c) || c == '_')
                 {
                     i = ScanIdentifier(expr, i, tokens);
+                    continue;
+                }
+
+                if (c == '\'')
+                {
+                    i = ScanStringLiteral(expr, i, tokens);
                     continue;
                 }
 
@@ -270,6 +299,25 @@ namespace ConfigCore.Generators
                 i++;
 
             tokens.Add(new Token(TokenType.Identifier, expr.Substring(start, i - start)));
+            return i;
+        }
+
+        private static int ScanStringLiteral(string expr, int start, List<Token> tokens)
+        {
+            int i = start + 1;
+            bool escaped = false;
+
+            while (i < expr.Length)
+            {
+                char c = expr[i];
+                if (escaped) { escaped = false; i++; continue; }
+                if (c == '\\') { escaped = true; i++; continue; }
+                if (c == '\'') { i++; break; }
+                i++;
+            }
+
+            string content = expr.Substring(start + 1, i - start - 2);
+            tokens.Add(new Token(TokenType.StringLiteral, content));
             return i;
         }
 

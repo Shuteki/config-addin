@@ -151,6 +151,7 @@ namespace ConfigCore.Services
                             string subIndex = table.TryGetProperty("subIndex", out var siProp) ? siProp.GetString() ?? "" : "";
                             bool isEnum = table.TryGetProperty("isEnum", out var ieProp) && ieProp.GetBoolean();
                             bool isFlag = table.TryGetProperty("isFlag", out var ifProp) && ifProp.GetBoolean();
+                            string sourceDir = table.TryGetProperty("sourceDir", out var sdProp) ? sdProp.GetString() ?? "" : "";
                             var fields = new List<dynamic>();
                             var dataRows = new List<dynamic>();
 
@@ -200,7 +201,24 @@ namespace ConfigCore.Services
                                 }
                             }
 
-                            tables.Add(new { className, subIndex, fields, dataRows, isEnum, isFlag });
+                            var constraints = new List<dynamic>();
+                            if (table.TryGetProperty("constraints", out var consProp) && consProp.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var constraint in consProp.EnumerateArray())
+                                {
+                                    if (constraint.ValueKind == JsonValueKind.Array)
+                                    {
+                                        var parts = new List<string>();
+                                        foreach (var part in constraint.EnumerateArray())
+                                        {
+                                            parts.Add(part.GetString() ?? "");
+                                        }
+                                        constraints.Add(parts);
+                                    }
+                                }
+                            }
+
+                            tables.Add(new { className, subIndex, sourceDir, constraints, fields, dataRows, isEnum, isFlag });
                         }
                     }
                 }

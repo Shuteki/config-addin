@@ -15,6 +15,7 @@
   <ItemGroup>
     <Compile Include="..\Runtime\RpnTypes.cs" Link="Runtime\RpnTypes.cs" />
     <Compile Include="..\Runtime\IRpnContext.cs" Link="Runtime\IRpnContext.cs" />
+    <Compile Include="..\Runtime\RpnVirtualMachine.cs" Link="Runtime\RpnVirtualMachine.cs" />
   </ItemGroup>
 
 </Project>

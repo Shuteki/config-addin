@@ -26,6 +26,7 @@ export class ConfigTable {
     keys: string[] = [];
     comments: string[] = [];
     dataRows: any[][] = [];
+    constraints: string[][] = [];
     isValid: boolean = false;
 
     get subIndex(): string {
@@ -71,6 +72,21 @@ export class ConfigTable {
             this.comments.push(rawComment.trim());
         }
         this.endCol = localEndCol + rangeColOffset;
+
+        this.constraints = [];
+        const constraintRegex = /♂C<([^>]+)>/g;
+        const topRow = sheetValues[localStartRow];
+        if (topRow) {
+            for (let j = localStartCol; j <= localEndCol; j++) {
+                const cellText = String(topRow[j] || "");
+                let constraintMatch: RegExpExecArray | null;
+                while ((constraintMatch = constraintRegex.exec(cellText)) !== null) {
+                    const params = constraintMatch[1].split(',').map(p => p.trim());
+                    if (params.length > 0) this.constraints.push(params);
+                }
+            }
+        }
+        console.log(`[前端解析] 表名: ${this.marker.params[0]}, 提取到约束数量: ${this.constraints.length}, 内容:`, this.constraints);
 
         let localEndRow = keyRow;
         const maxRows = sheetValues.length;

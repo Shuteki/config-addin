@@ -10,9 +10,12 @@ namespace ConfigCore.Generators
         private static Dictionary<string, Dictionary<string, int>> _enumLookup = new(StringComparer.OrdinalIgnoreCase);
         private static HashSet<string> _tableLookup = new(StringComparer.OrdinalIgnoreCase);
         private static Dictionary<string, List<FieldDef>> _tableFieldLookup = new(StringComparer.OrdinalIgnoreCase);
+        private static Dictionary<string, (string SourceDir, List<dynamic> Constraints)> _declarationTableMeta
+            = new(StringComparer.OrdinalIgnoreCase);
         private static readonly List<InlineValidationError> _inlineErrors = new();
+        public static Dictionary<int, Dictionary<int, HashSet<float>>> GlobalTableCache { get; private set; }
 
-        private class FieldDef
+        internal class FieldDef
         {
             public string Key;
             public string BaseType;
@@ -35,7 +38,9 @@ namespace ConfigCore.Generators
             _enumLookup = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
             _tableLookup = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             _tableFieldLookup = new Dictionary<string, List<FieldDef>>(StringComparer.OrdinalIgnoreCase);
+            _declarationTableMeta = new Dictionary<string, (string SourceDir, List<dynamic> Constraints)>(StringComparer.OrdinalIgnoreCase);
             _inlineErrors.Clear();
+            PreheatValidationCache(tables);
             var declarationTables = new List<dynamic>();
             var subTables = new List<dynamic>();
 
@@ -81,6 +86,23 @@ namespace ConfigCore.Generators
                         }
                         _tableFieldLookup[className] = fieldDefs;
                     }
+
+                    string declSourceDir = "";
+                    try { declSourceDir = table.sourceDir?.ToString() ?? ""; } catch { }
+                    var declConstraints = new List<dynamic>();
+                    try
+                    {
+                        var cons = table.constraints as IEnumerable<dynamic>;
+                        if (cons != null)
+                        {
+                            foreach (var c in cons)
+                            {
+                                declConstraints.Add(c);
+                            }
+                        }
+                    }
+                    catch { }
+                    _declarationTableMeta[className] = (declSourceDir, declConstraints);
                 }
                 else
                 {
@@ -203,6 +225,8 @@ namespace ConfigCore.Generators
 
                         bw.Write(rowId);
                         bw.Write(rowKey);
+
+                        ValidateRowConstraints(exportDir, table, className, fieldsList, cellArray, i, rowId, rowKey);
 
                         for (int c = 0; c < fieldsList.Count; c++)
                         {
@@ -355,6 +379,32 @@ namespace ConfigCore.Generators
 
                     bw.Write(rowId);
                     bw.Write(rowKey);
+
+                    if (_declarationTableMeta.TryGetValue(className, out var declMeta))
+                    {
+                        var combinedFieldsList = new List<dynamic>();
+                        var combinedCellArray = new List<string>();
+                        foreach (var declField in declarationFields)
+                        {
+                            combinedFieldsList.Add(new
+                            {
+                                key = declField.Key,
+                                baseType = declField.BaseType,
+                                delimiters = declField.Delimiters,
+                                defaultValue = declField.DefaultValue
+                            });
+
+                            if (subFieldIndexMap.TryGetValue(declField.Key, out int subCol))
+                                combinedCellArray.Add(subCol < cellArray.Length ? cellArray[subCol] : declField.DefaultValue);
+                            else
+                                combinedCellArray.Add(declField.DefaultValue);
+                        }
+
+                        var declTableForValidation = new { sourceDir = declMeta.SourceDir, constraints = declMeta.Constraints };
+                        ValidateRowConstraints(exportDir, declTableForValidation, className, combinedFieldsList, combinedCellArray.ToArray(), i, rowId, rowKey);
+
+                        ValidateRowConstraints(exportDir, table, className, combinedFieldsList, combinedCellArray.ToArray(), i, rowId, rowKey);
+                    }
 
                     foreach (var declField in declarationFields)
                     {
@@ -573,13 +623,11 @@ namespace ConfigCore.Generators
 
                 if (inlineResult != null)
                 {
-                    Console.WriteLine($"[InlineWrite] refType={baseType} value='{value}' -> NAMED({inlineResult.NamedFields.Count}): [{string.Join(", ", inlineResult.NamedFields.Select(kv => $"{kv.Key}={kv.Value}"))}] POS({inlineResult.PositionalFields.Count}): [{string.Join(", ", inlineResult.PositionalFields)}]");
                     bw.Write((byte)1);
                     WriteRefInlineFields(bw, baseType, inlineResult);
                     return;
                 }
 
-                Console.WriteLine($"[InlineWrite] refType={baseType} value='{value}' -> NOT inline, writing ref string");
                 bw.Write((byte)0);
                 bw.Write(value);
                 return;
@@ -666,17 +714,14 @@ namespace ConfigCore.Generators
                 if (namedFields.TryGetValue(fieldDef.Key, out var namedValue))
                 {
                     fieldValue = namedValue;
-                    Console.WriteLine($"  [InlineFields] Field '{fieldDef.Key}' -> named match, value='{fieldValue}'");
                 }
                 else if (positional.Count > 0)
                 {
                     fieldValue = positional.Dequeue();
-                    Console.WriteLine($"  [InlineFields] Field '{fieldDef.Key}' -> positional fallback, value='{fieldValue}'");
                 }
                 else
                 {
                     fieldValue = GetDefaultValue(fieldDef.BaseType);
-                    Console.WriteLine($"  [InlineFields] Field '{fieldDef.Key}' -> DEFAULT (no match!), using '{fieldValue}'");
                 }
 
                 WriteField(bw, fieldDef.BaseType, fieldDef.Delimiters, 0, fieldValue);
@@ -725,5 +770,250 @@ namespace ConfigCore.Generators
         }
 
         public static IReadOnlyList<InlineValidationError> GetInlineErrors() => _inlineErrors;
+
+        private static Dictionary<string, Dictionary<string, (string[] Args, string Expr)>> _dirMacrosCache
+            = new(StringComparer.OrdinalIgnoreCase);
+
+        private static void EnsureRulesLoadedForDir(string dirPath)
+        {
+            if (string.IsNullOrEmpty(dirPath)) return;
+            if (_dirMacrosCache.ContainsKey(dirPath)) return;
+
+            var macroDict = new Dictionary<string, (string[] Args, string Expr)>(StringComparer.OrdinalIgnoreCase);
+            string rulesFile = Path.Combine(dirPath, "ValidationRules.txt");
+
+            if (File.Exists(rulesFile))
+            {
+                foreach (var rawLine in File.ReadLines(rulesFile))
+                {
+                    string line = rawLine.Trim();
+                    if (string.IsNullOrEmpty(line)) continue;
+                    if (line.StartsWith("#") || line.StartsWith("//")) continue;
+
+                    int eqIdx = line.IndexOf('=');
+                    if (eqIdx < 0) continue;
+
+                    string left = line.Substring(0, eqIdx).Trim();
+                    string expr = line.Substring(eqIdx + 1).Trim();
+                    if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(expr)) continue;
+
+                    int parenIdx = left.IndexOf('(');
+                    int closeIdx = left.LastIndexOf(')');
+                    if (parenIdx < 0 || closeIdx < 0 || closeIdx <= parenIdx) continue;
+
+                    string macroName = left.Substring(0, parenIdx).Trim();
+                    string argsStr = left.Substring(parenIdx + 1, closeIdx - parenIdx - 1).Trim();
+
+                    string[] args = string.IsNullOrEmpty(argsStr)
+                        ? Array.Empty<string>()
+                        : argsStr.Split(',').Select(a => a.Trim()).Where(a => a.Length > 0).ToArray();
+
+                    expr = System.Text.RegularExpressions.Regex.Replace(expr, @"\b(LEN|SUM)\s*\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)", "$1('$2')");
+
+                    expr = System.Text.RegularExpressions.Regex.Replace(expr, @"\bIN_TABLE\s*\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*,\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*,", "IN_TABLE('$1', '$2',");
+
+                    macroDict[macroName] = (args, expr);
+                }
+            }
+            else { }
+
+            _dirMacrosCache[dirPath] = macroDict;
+        }
+
+        private static bool TryGetMacro(string projectDir, string sourceDir, string macroName,
+            out string[] args, out string expr)
+        {
+            if (!string.IsNullOrEmpty(sourceDir))
+            {
+                EnsureRulesLoadedForDir(sourceDir);
+                if (_dirMacrosCache.TryGetValue(sourceDir, out var localDict))
+                {
+                    if (localDict.TryGetValue(macroName, out var localMacro))
+                    {
+                        args = localMacro.Args;
+                        expr = localMacro.Expr;
+                        return true;
+                    }
+                }
+            }
+
+            if (!string.IsNullOrEmpty(projectDir))
+            {
+                EnsureRulesLoadedForDir(projectDir);
+                if (_dirMacrosCache.TryGetValue(projectDir, out var globalDict))
+                {
+                    if (globalDict.TryGetValue(macroName, out var globalMacro))
+                    {
+                        args = globalMacro.Args;
+                        expr = globalMacro.Expr;
+                        return true;
+                    }
+                }
+            }
+
+            args = Array.Empty<string>();
+            expr = "";
+            return false;
+        }
+
+        private static void ValidateRowConstraints(string projectDir, dynamic table,
+            string className, List<dynamic> fieldsList, string[] cellArray, int rowIndex,
+            long rowId, string rowKey)
+        {
+            string sourceDir = "";
+            try { sourceDir = table.sourceDir?.ToString() ?? ""; } catch { }
+
+            IEnumerable<dynamic> constraints = null;
+            try { constraints = table.constraints as IEnumerable<dynamic>; } catch { }
+
+            var constraintList = constraints?.ToList();
+
+            if (constraintList == null || constraintList.Count == 0) return;
+
+            var rowDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int c = 0; c < fieldsList.Count; c++)
+            {
+                string fieldKey = fieldsList[c].key?.ToString() ?? "";
+                if (string.IsNullOrEmpty(fieldKey)) continue;
+                string cellVal = c < cellArray.Length ? cellArray[c] : "";
+                rowDict[fieldKey] = cellVal;
+            }
+
+            var fieldDefs = new Dictionary<string, FieldDef>(StringComparer.OrdinalIgnoreCase);
+            foreach (var f in fieldsList)
+            {
+                string key = f.key?.ToString() ?? "";
+                if (string.IsNullOrEmpty(key)) continue;
+                fieldDefs[key] = new FieldDef
+                {
+                    Key = key,
+                    BaseType = f.baseType?.ToString() ?? "",
+                    Delimiters = (f.delimiters as IEnumerable<string>)?.ToArray() ?? Array.Empty<string>(),
+                    DefaultValue = ""
+                };
+            }
+
+            var ctx = new ExportValidationContext(className, rowDict, fieldDefs);
+
+            foreach (var constraint in constraintList)
+            {
+                var parts = constraint as System.Collections.IEnumerable;
+                var partsList = parts?.Cast<object>().Select(p => p?.ToString() ?? "").Where(s => s.Length > 0).ToList();
+                if (partsList == null || partsList.Count == 0) continue;
+
+                string macroName = partsList[0];
+                var callArgs = partsList.Skip(1).ToArray();
+
+                if (!TryGetMacro(projectDir, sourceDir, macroName, out string[] formalArgs, out string exprTemplate))
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    string err = $"[错误] 表 \"{className}\" 行 {rowIndex + 1} (ID={rowId}) 使用了未定义的宏 \"{macroName}\"！\n请检查 ValidationRules.txt 是否存在于项目目录或 Excel 同目录。";
+                    Console.Error.WriteLine(err);
+                    Console.ResetColor();
+                    throw new Exception(err);
+                }
+
+                string expandedExpr = exprTemplate;
+                for (int a = 0; a < formalArgs.Length && a < callArgs.Length; a++)
+                {
+                    expandedExpr = System.Text.RegularExpressions.Regex.Replace(expandedExpr, $@"\b{System.Text.RegularExpressions.Regex.Escape(formalArgs[a])}\b", callArgs[a]);
+                }
+
+                List<RpnInstruction> instructions;
+                try
+                {
+                    instructions = RpnCompiler.Compile(expandedExpr);
+                }
+                catch (Exception compileEx)
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    string err = $"[错误] 表 \"{className}\" 行 {rowIndex + 1} (ID={rowId}) 宏 \"{macroName}\" 的展开公式编译失败！\n展开后的公式: {expandedExpr}\n编译错误: {compileEx.Message}";
+                    Console.Error.WriteLine(err);
+                    Console.ResetColor();
+                    throw new Exception(err);
+                }
+
+                float pass;
+                try
+                {
+                    pass = RpnVirtualMachine.Calculate(instructions.ToArray(), ctx);
+                }
+                catch (Exception exeEx)
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    string err = $"[错误] 表 \"{className}\" 行 {rowIndex + 1} (ID={rowId}) 宏 \"{macroName}\" 的RPN执行抛异常！\n展开后的公式: {expandedExpr}\n执行错误: {exeEx.Message}";
+                    Console.Error.WriteLine(err);
+                    Console.ResetColor();
+                    throw new Exception(err);
+                }
+
+                if (pass <= 0f)
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    string err = $"[错误] 表 \"{className}\" 行 {rowIndex + 1} (ID={rowId}) 未通过宏 \"{macroName}\" 的校验！\n违反约束: ♂C<{string.Join(", ", partsList)}>\n展开后的 RPN 公式: {expandedExpr}\n计算结果: {pass} (期望 > 0)";
+                    Console.Error.WriteLine(err);
+                    Console.ResetColor();
+                    throw new Exception(err);
+                }
+            }
+        }
+
+        private static void PreheatValidationCache(IEnumerable<dynamic> tables)
+        {
+            GlobalTableCache = new Dictionary<int, Dictionary<int, HashSet<float>>>();
+
+            foreach (var table in tables)
+            {
+                string className = "";
+                try { className = table.className?.ToString() ?? ""; } catch { }
+                if (string.IsNullOrEmpty(className)) continue;
+
+                bool isEnum = false;
+                try { isEnum = (bool)table.isEnum; } catch { }
+                if (isEnum) continue;
+
+                int tableHash = RpnInstruction.HashString(className.ToUpperInvariant());
+                if (!GlobalTableCache.TryGetValue(tableHash, out var colDict))
+                {
+                    colDict = new Dictionary<int, HashSet<float>>();
+                    GlobalTableCache[tableHash] = colDict;
+                }
+
+                var fields = table.fields as IEnumerable<dynamic>;
+                if (fields == null) continue;
+
+                var fieldsList = fields.ToList();
+                var dataRows = table.dataRows as IEnumerable<dynamic>;
+                var rowList = dataRows?.ToList() ?? new List<dynamic>();
+
+                for (int c = 0; c < fieldsList.Count; c++)
+                {
+                    string fieldKey = "";
+                    try { fieldKey = fieldsList[c].key?.ToString() ?? ""; } catch { }
+                    if (string.IsNullOrEmpty(fieldKey)) continue;
+
+                    int colHash = RpnInstruction.HashString(fieldKey.ToUpperInvariant());
+                    if (!colDict.TryGetValue(colHash, out var valueSet))
+                    {
+                        valueSet = new HashSet<float>();
+                        colDict[colHash] = valueSet;
+                    }
+
+                    foreach (var row in rowList)
+                    {
+                        var rawRow = (object)row;
+                        var rowEnumerable = rawRow as System.Collections.IEnumerable;
+                        string[] cellArray = rowEnumerable?.Cast<object>().Select(x => x?.ToString() ?? "").ToArray() ?? Array.Empty<string>();
+
+                        if (c >= cellArray.Length) continue;
+                        string cellValue = cellArray[c] ?? "";
+                        if (string.IsNullOrWhiteSpace(cellValue)) continue;
+
+                        float val = ExportValidationContext.ParseToRpnFloat(cellValue);
+                        valueSet.Add(val);
+                    }
+                }
+            }
+        }
     }
 }

@@ -7,6 +7,15 @@ import { getWorkbookUrl } from "../utils/WorkbookHelper";
 import { showStatus } from "../utils/UIHelper";
 import { formatInlineWarnings } from "../utils/InlineValidator";
 
+function extractDirFromUrl(url: string): string {
+  let path = url;
+  if (path.startsWith("file:///")) path = path.substring(8);
+  path = path.replace(/\//g, "\\");
+  const lastSep = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  if (lastSep >= 0) return path.substring(0, lastSep);
+  return path;
+}
+
 export async function generateCode(scope: 'sheet' | 'workbook') {
   showStatus("正在准备生成代码与数据...", "info");
   try {
@@ -54,9 +63,13 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
               if (className && className.trim()) {
                 const fieldInfos = TypeParser.parse(table.keys, table.types);
 
+                const sourceDir = extractDirFromUrl(workbookUrl);
+
                 tables.push({
                   className: className.trim(),
                   subIndex: table.subIndex,
+                  sourceDir,
+                  constraints: table.constraints,
                   fields: fieldInfos.map((f, idx) => ({
                     key: table.keys[idx],
                     rawType: f.rawType,
@@ -76,13 +89,17 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
               if (enumName && enumName.trim()) {
                 tables.push({
                   className: enumName.trim(),
+                  subIndex: "",
+                  sourceDir: "",
+                  constraints: [],
                   isEnum: true,
                   isFlag: configEnum.isFlag,
                   fields: configEnum.enumKeys.map((key, idx) => ({
                     key: key,
                     value: configEnum.enumValues[idx] || "",
                     comment: configEnum.enumComments[idx] || ""
-                  }))
+                  })),
+                  dataRows: []
                 });
               }
             }
@@ -151,6 +168,10 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
       }
 
       showStatus(`正在生成 ${tables.length} 个配置表...`, "info");
+
+      for (const t of tables) {
+        console.log(`[IPC准备发送] 表 ${t.className} 的 sourceDir: ${t.sourceDir}, constraints:`, t.constraints);
+      }
 
       const res = await IpcClient.send("GenerateAll", {
         workbookUrl,
