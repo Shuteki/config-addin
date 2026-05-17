@@ -48,3 +48,5 @@ x86/
 Thumbs.db
 *.log
 *.tmp
+
+tmp/

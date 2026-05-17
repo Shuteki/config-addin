@@ -9,6 +9,24 @@ namespace ConfigCore.Generators
     {
         private static Dictionary<string, Dictionary<string, int>> _enumLookup = new(StringComparer.OrdinalIgnoreCase);
         private static HashSet<string> _tableLookup = new(StringComparer.OrdinalIgnoreCase);
+        private static Dictionary<string, List<FieldDef>> _tableFieldLookup = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly List<InlineValidationError> _inlineErrors = new();
+
+        private class FieldDef
+        {
+            public string Key;
+            public string BaseType;
+            public string[] Delimiters;
+            public string DefaultValue;
+        }
+
+        public class InlineValidationError
+        {
+            public string TableName;
+            public string RefTypeName;
+            public int RowIndex;
+            public string UnknownKey;
+        }
 
         public static int Export(string exportDir, IEnumerable<dynamic> tables)
         {
@@ -16,7 +34,10 @@ namespace ConfigCore.Generators
 
             _enumLookup = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
             _tableLookup = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var dataTables = new List<dynamic>();
+            _tableFieldLookup = new Dictionary<string, List<FieldDef>>(StringComparer.OrdinalIgnoreCase);
+            _inlineErrors.Clear();
+            var declarationTables = new List<dynamic>();
+            var subTables = new List<dynamic>();
 
             foreach (var table in tables)
             {
@@ -29,17 +50,111 @@ namespace ConfigCore.Generators
                 if (isEnum)
                 {
                     BuildEnumLookup(className, table);
+                    continue;
+                }
+
+                string subIndex = "";
+                try { subIndex = table.subIndex?.ToString() ?? ""; } catch { }
+
+                _tableLookup.Add(className);
+
+                if (string.IsNullOrEmpty(subIndex))
+                {
+                    declarationTables.Add(table);
+
+                    var fields = table.fields as IEnumerable<dynamic>;
+                    if (fields != null)
+                    {
+                        var fieldDefs = new List<FieldDef>();
+                        foreach (var f in fields)
+                        {
+                            string defaultValue = "";
+                            try { defaultValue = f.defaultValue?.ToString() ?? ""; } catch { }
+
+                            fieldDefs.Add(new FieldDef
+                            {
+                                Key = f.key?.ToString() ?? "",
+                                BaseType = f.baseType?.ToString() ?? "",
+                                Delimiters = (f.delimiters as IEnumerable<string>)?.ToArray() ?? Array.Empty<string>(),
+                                DefaultValue = defaultValue
+                            });
+                        }
+                        _tableFieldLookup[className] = fieldDefs;
+                    }
                 }
                 else
                 {
-                    dataTables.Add(table);
-                    _tableLookup.Add(className);
+                    subTables.Add(table);
                 }
+            }
+
+            foreach (var sub in subTables)
+            {
+                string className = sub.className?.ToString() ?? "";
+                if (!_tableFieldLookup.ContainsKey(className))
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    string errMsg = $"[错误] 附属分表 \"{className}\" 缺少对应的声明表！请确保当前批次中存在 ♂T<{className}> 标记。";
+                    Console.Error.WriteLine(errMsg);
+                    Console.ResetColor();
+                    throw new Exception(errMsg);
+                }
+            }
+
+            var basicTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                { "int", "float", "string", "bool", "long", "double" };
+            var missingRefs = new List<(string TableName, string MissingType, string FieldKey)>();
+
+            foreach (var table in declarationTables)
+            {
+                string className = table.className?.ToString() ?? "";
+                var fields = table.fields as IEnumerable<dynamic>;
+                if (fields == null) continue;
+
+                foreach (var f in fields)
+                {
+                    string baseType = f.baseType?.ToString() ?? "";
+                    string fieldKey = f.key?.ToString() ?? "";
+
+                    if (string.IsNullOrEmpty(baseType)) continue;
+                    if (basicTypes.Contains(baseType)) continue;
+                    if (_tableLookup.Contains(baseType)) continue;
+                    if (_enumLookup.ContainsKey(baseType)) continue;
+
+                    missingRefs.Add((className, baseType, fieldKey));
+                }
+            }
+
+            foreach (var table in subTables)
+            {
+                string className = table.className?.ToString() ?? "";
+                var fields = table.fields as IEnumerable<dynamic>;
+                if (fields == null) continue;
+
+                foreach (var f in fields)
+                {
+                    string baseType = f.baseType?.ToString() ?? "";
+                    string fieldKey = f.key?.ToString() ?? "";
+
+                    if (string.IsNullOrEmpty(baseType)) continue;
+                    if (basicTypes.Contains(baseType)) continue;
+                    if (_tableLookup.Contains(baseType)) continue;
+                    if (_enumLookup.ContainsKey(baseType)) continue;
+
+                    missingRefs.Add((className, baseType, fieldKey));
+                }
+            }
+
+            if (missingRefs.Count > 0)
+            {
+                var grouped = missingRefs.GroupBy(r => r.MissingType)
+                    .Select(g => $"  类型 \"{g.Key}\" 被以下字段引用: {string.Join(", ", g.Select(r => $"{r.TableName}.{r.FieldKey}"))}");
+                throw new Exception($"未找到被引用的配置表/枚举:\n{string.Join("\n", grouped)}");
             }
 
             int count = 0;
 
-            foreach (var table in dataTables)
+            foreach (var table in declarationTables)
             {
                 string className = table.className?.ToString();
                 if (string.IsNullOrEmpty(className)) continue;
@@ -78,23 +193,13 @@ namespace ConfigCore.Generators
                     for (int i = 0; i < rowList.Count; i++)
                     {
                         var row = rowList[i];
-                        var cellArray = (row as IEnumerable<dynamic>)?.Select(x => x?.ToString() ?? "").ToArray() ?? Array.Empty<string>();
+                        var rawRow = (object)row;
+                        var rowEnumerable = rawRow as System.Collections.IEnumerable;
+                        string[] cellArray = rowEnumerable?.Cast<object>().Select(x => x?.ToString() ?? "").ToArray() ?? Array.Empty<string>();
 
-                        int rowId = i;
-                        if (idColIndex >= 0 && idColIndex < cellArray.Length && !string.IsNullOrWhiteSpace(cellArray[idColIndex]))
-                        {
-                            int.TryParse(cellArray[idColIndex].Trim(), out rowId);
-                        }
+                        long rowId = GenerateLongId(cellArray, idColIndex, i);
 
-                        string rowKey = rowId.ToString();
-                        if (keyColIndex >= 0 && keyColIndex < cellArray.Length && !string.IsNullOrWhiteSpace(cellArray[keyColIndex]))
-                        {
-                            string rawKeyValue = cellArray[keyColIndex].Trim();
-                            if (!string.IsNullOrWhiteSpace(rawKeyValue))
-                            {
-                                rowKey = rawKeyValue;
-                            }
-                        }
+                        string rowKey = GenerateKey(cellArray, keyColIndex, rowId);
 
                         bw.Write(rowId);
                         bw.Write(rowKey);
@@ -113,16 +218,185 @@ namespace ConfigCore.Generators
                             string cellValue = c < cellArray.Length ? cellArray[c] : "";
                             if (string.IsNullOrWhiteSpace(cellValue)) cellValue = defaultValue;
 
+                            if (_tableLookup.Contains(baseType))
+                            {
+                                var inlineResult = InlineObjectParser.Parse(cellValue);
+                                if (inlineResult != null)
+                                    ValidateInlineKeys(className, baseType, i, inlineResult);
+                            }
+
                             WriteField(bw, baseType, delimiters, 0, cellValue);
                         }
                     }
                 }
 
                 count++;
-                Console.WriteLine($"[数据导出] 📊 二进制数据文件生成成功: {className}.bytes");
+                Console.WriteLine($"[数据导出] 📊 声明表数据文件生成成功: {className}.bytes");
+            }
+
+            foreach (var table in subTables)
+            {
+                count += GenerateSubTable(exportDir, table);
             }
 
             return count;
+        }
+
+        private static long GenerateLongId(string[] cellArray, int idColIndex, int rowIndex)
+        {
+            if (idColIndex >= 0 && idColIndex < cellArray.Length && !string.IsNullOrWhiteSpace(cellArray[idColIndex]))
+            {
+                if (long.TryParse(cellArray[idColIndex].Trim(), out long parsed))
+                    return parsed;
+            }
+            return BitConverter.ToInt64(Guid.NewGuid().ToByteArray(), 0);
+        }
+
+        private static string GenerateKey(string[] cellArray, int keyColIndex, long rowId)
+        {
+            if (keyColIndex >= 0 && keyColIndex < cellArray.Length && !string.IsNullOrWhiteSpace(cellArray[keyColIndex]))
+            {
+                string rawKey = cellArray[keyColIndex].Trim();
+                if (!string.IsNullOrWhiteSpace(rawKey))
+                    return rawKey;
+            }
+            return Guid.NewGuid().ToString("N");
+        }
+
+        private static int GenerateSubTable(string exportDir, dynamic table)
+        {
+            string className = table.className?.ToString();
+            string subIndex = "";
+            try { subIndex = table.subIndex?.ToString() ?? ""; } catch { }
+            if (string.IsNullOrEmpty(className) || string.IsNullOrEmpty(subIndex)) return 0;
+
+            if (!_tableFieldLookup.TryGetValue(className, out var declarationFields))
+            {
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.Error.WriteLine($"[错误] 附属分表 \"{className}\" 的声明表字段缓存丢失！");
+                Console.ResetColor();
+                return 0;
+            }
+
+            var subFields = table.fields as IEnumerable<dynamic>;
+            var dataRows = table.dataRows as IEnumerable<dynamic>;
+            if (subFields == null || dataRows == null) return 0;
+
+            var subFieldsList = subFields.ToList();
+            var rowList = dataRows.ToList();
+
+            if (rowList.Count == 0)
+            {
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine($"[数据导出] ⚠️ 附属分表 {className}_{subIndex} 没有有效数据，已跳过生成。");
+                Console.ResetColor();
+                return 0;
+            }
+
+            var subFieldIndexMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var subFieldDefMap = new Dictionary<string, (string BaseType, string[] Delimiters, string DefaultValue)>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < subFieldsList.Count; i++)
+            {
+                string fieldKey = subFieldsList[i].key?.ToString() ?? "";
+                if (string.IsNullOrEmpty(fieldKey)) continue;
+
+                if (!subFieldIndexMap.ContainsKey(fieldKey))
+                    subFieldIndexMap[fieldKey] = i;
+
+                string baseType = subFieldsList[i].baseType?.ToString() ?? "";
+                string[] delimiters = (subFieldsList[i].delimiters as IEnumerable<string>)?.ToArray() ?? Array.Empty<string>();
+                string defaultValue = "";
+                try { defaultValue = subFieldsList[i].defaultValue?.ToString() ?? ""; } catch { }
+                subFieldDefMap[fieldKey] = (baseType, delimiters, defaultValue);
+            }
+
+            foreach (var subField in subFieldsList)
+            {
+                string fieldKey = subField.key?.ToString() ?? "";
+                if (fieldKey.Equals("id", StringComparison.OrdinalIgnoreCase) || fieldKey.Equals("key", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                bool foundInDecl = declarationFields.Any(d => d.Key.Equals(fieldKey, StringComparison.OrdinalIgnoreCase));
+                if (!foundInDecl)
+                {
+                    Console.ForegroundColor = ConsoleColor.Yellow;
+                    Console.WriteLine($"[警告] 附属分表 {className}_{subIndex} 中包含声明表未定义的字段 \"{fieldKey}\"，该字段将被忽略。");
+                    Console.ResetColor();
+                }
+            }
+
+            int subIdColIndex = -1;
+            int subKeyColIndex = -1;
+            for (int c = 0; c < subFieldsList.Count; c++)
+            {
+                string fKey = subFieldsList[c].key?.ToString().ToLower();
+                if (fKey == "id") subIdColIndex = c;
+                if (fKey == "key") subKeyColIndex = c;
+            }
+
+            string filePath = Path.Combine(exportDir, $"{className}_{subIndex}.bytes");
+
+            using (var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write))
+            using (var bw = new BinaryWriter(fs))
+            {
+                bw.Write(rowList.Count);
+
+                for (int i = 0; i < rowList.Count; i++)
+                {
+                    var row = rowList[i];
+                    var rawRow = (object)row;
+                    var rowEnumerable = rawRow as System.Collections.IEnumerable;
+                    string[] cellArray = rowEnumerable?.Cast<object>().Select(x => x?.ToString() ?? "").ToArray() ?? Array.Empty<string>();
+
+                    long rowId = GenerateLongId(cellArray, subIdColIndex, i);
+                    string rowKey = GenerateKey(cellArray, subKeyColIndex, rowId);
+
+                    bw.Write(rowId);
+                    bw.Write(rowKey);
+
+                    foreach (var declField in declarationFields)
+                    {
+                        string fieldKey = declField.Key;
+
+                        if (fieldKey.Equals("id", StringComparison.OrdinalIgnoreCase) || fieldKey.Equals("key", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        if (subFieldIndexMap.TryGetValue(fieldKey, out int subColIndex))
+                        {
+                            if (subFieldDefMap.TryGetValue(fieldKey, out var subDef))
+                            {
+                                if (!string.IsNullOrEmpty(subDef.BaseType) &&
+                                    !subDef.BaseType.Equals(declField.BaseType, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    Console.ForegroundColor = ConsoleColor.Yellow;
+                                    Console.WriteLine($"[警告] 附属分表 {className}_{subIndex} 字段 \"{fieldKey}\" 类型 ({subDef.BaseType}) 与声明表类型 ({declField.BaseType}) 不一致，将按声明表类型写入。");
+                                    Console.ResetColor();
+                                }
+                            }
+
+                            string cellValue = subColIndex < cellArray.Length ? cellArray[subColIndex] : "";
+                            if (string.IsNullOrWhiteSpace(cellValue) && subFieldDefMap.TryGetValue(fieldKey, out var defWithDefault))
+                                cellValue = defWithDefault.DefaultValue;
+
+                            if (_tableLookup.Contains(declField.BaseType))
+                            {
+                                var inlineResult = InlineObjectParser.Parse(cellValue);
+                                if (inlineResult != null)
+                                    ValidateInlineKeys(className, declField.BaseType, i, inlineResult);
+                            }
+
+                            WriteField(bw, declField.BaseType, declField.Delimiters, 0, cellValue);
+                        }
+                        else
+                        {
+                            WriteField(bw, declField.BaseType, declField.Delimiters, 0, declField.DefaultValue);
+                        }
+                    }
+                }
+            }
+
+            Console.WriteLine($"[数据导出] 📊 附属分表数据文件生成成功: {className}_{subIndex}.bytes");
+            return 1;
         }
 
         private static void BuildEnumLookup(string enumName, dynamic table)
@@ -182,6 +456,76 @@ namespace ConfigCore.Generators
             return 0;
         }
 
+        // 👇 新增：安全剥离最外层括号
+        private static string StripOuterBrackets(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return s;
+            s = s.Trim();
+            if (s.Length >= 2 && s[0] == '[' && s[s.Length - 1] == ']')
+            {
+                int depth = 0;
+                for (int i = 0; i < s.Length - 1; i++)
+                {
+                    if (s[i] == '[') depth++;
+                    else if (s[i] == ']') depth--;
+                    
+                    // 如果中途 depth 降到了 0，说明这个字符串是像 "[1;2];[3;4]" 这样并列的，外层并没有被统一的括号包裹，直接返回原字符串
+                    if (depth == 0) return s; 
+                }
+                // 只有首尾呼应且中间没断掉的，才真正剥离掉最外层的 '[' 和 ']'
+                if (depth == 1) return s.Substring(1, s.Length - 2).Trim();
+            }
+            return s;
+        }
+
+        // 👇 新增：智能切分（无视嵌套里的分隔符）
+        private static string[] SmartSplit(string input, string delimiter)
+        {
+            if (string.IsNullOrEmpty(input)) return Array.Empty<string>();
+            if (string.IsNullOrEmpty(delimiter)) return new[] { input };
+
+            var result = new List<string>();
+            int bracketDepth = 0;
+            bool inQuotes = false;
+            bool escaped = false;
+            int lastSplit = 0;
+
+            for (int i = 0; i < input.Length; i++)
+            {
+                char c = input[i];
+                if (escaped) { escaped = false; continue; }
+                if (c == '\\') { escaped = true; continue; }
+                if (c == '"') { inQuotes = !inQuotes; continue; }
+                
+                if (!inQuotes)
+                {
+                    if (c == '[') bracketDepth++;
+                    else if (c == ']') bracketDepth--;
+                    
+                    if (bracketDepth == 0)
+                    {
+                        bool match = true;
+                        for (int j = 0; j < delimiter.Length; j++)
+                        {
+                            if (i + j >= input.Length || input[i + j] != delimiter[j])
+                            {
+                                match = false; break;
+                            }
+                        }
+                        if (match)
+                        {
+                            result.Add(input.Substring(lastSplit, i - lastSplit));
+                            i += delimiter.Length - 1;
+                            lastSplit = i + 1;
+                        }
+                    }
+                }
+            }
+            result.Add(input.Substring(lastSplit));
+            return result.ToArray();
+        }
+
+        // 👇 修改：已升级为“智能防割伤”版本的 WriteField
         private static void WriteField(BinaryWriter bw, string baseType, string[] delimiters, int currentDim, string value)
         {
             if (currentDim >= delimiters.Length)
@@ -197,7 +541,11 @@ namespace ConfigCore.Generators
                 return;
             }
 
-            string[] parts = value.Split(new[] { delimiter }, StringSplitOptions.None);
+            // 1. 如果整个字符串被 [] 完美包裹，安全剥离外层括号 (例如 "[4;5]" -> "4;5")
+            value = StripOuterBrackets(value);
+
+            // 2. 使用带括号保护机制的智能切分（例如忽略嵌套的分号）
+            string[] parts = SmartSplit(value, delimiter);
             bw.Write(parts.Length);
 
             foreach (var part in parts)
@@ -212,6 +560,28 @@ namespace ConfigCore.Generators
 
             bool isEnumType = _enumLookup.ContainsKey(baseType);
             bool isRefType = _tableLookup.Contains(baseType);
+
+            if (isRefType)
+            {
+                var inlineResult = InlineObjectParser.Parse(value);
+                if (inlineResult == null && !string.IsNullOrEmpty(value))
+                {
+                    inlineResult = InlineObjectParser.Parse("[" + value + "]");
+                }
+
+                if (inlineResult != null)
+                {
+                    Console.WriteLine($"[InlineWrite] refType={baseType} value='{value}' -> NAMED({inlineResult.NamedFields.Count}): [{string.Join(", ", inlineResult.NamedFields.Select(kv => $"{kv.Key}={kv.Value}"))}] POS({inlineResult.PositionalFields.Count}): [{string.Join(", ", inlineResult.PositionalFields)}]");
+                    bw.Write((byte)1);
+                    WriteRefInlineFields(bw, baseType, inlineResult);
+                    return;
+                }
+
+                Console.WriteLine($"[InlineWrite] refType={baseType} value='{value}' -> NOT inline, writing ref string");
+                bw.Write((byte)0);
+                bw.Write(value);
+                return;
+            }
 
             if (isEnumType)
             {
@@ -271,5 +641,82 @@ namespace ConfigCore.Generators
                 throw new Exception($"未识别的数据类型: {baseType}");
             }
         }
+
+        private static void WriteRefInlineFields(BinaryWriter bw, string refTypeName, InlineObjectResult inlineResult)
+        {
+            if (!_tableFieldLookup.TryGetValue(refTypeName, out var fieldDefs)) return;
+
+            var namedFields = inlineResult.NamedFields;
+            var positional = new Queue<string>(inlineResult.PositionalFields);
+
+            foreach (var fieldDef in fieldDefs)
+            {
+                if (fieldDef.Key.ToLower() == "id" || fieldDef.Key.ToLower() == "key")
+                    continue;
+
+                string fieldValue = "";
+
+                if (namedFields.TryGetValue(fieldDef.Key, out var namedValue))
+                {
+                    fieldValue = namedValue;
+                    Console.WriteLine($"  [InlineFields] Field '{fieldDef.Key}' -> named match, value='{fieldValue}'");
+                }
+                else if (positional.Count > 0)
+                {
+                    fieldValue = positional.Dequeue();
+                    Console.WriteLine($"  [InlineFields] Field '{fieldDef.Key}' -> positional fallback, value='{fieldValue}'");
+                }
+                else
+                {
+                    fieldValue = GetDefaultValue(fieldDef.BaseType);
+                    Console.WriteLine($"  [InlineFields] Field '{fieldDef.Key}' -> DEFAULT (no match!), using '{fieldValue}'");
+                }
+
+                WriteField(bw, fieldDef.BaseType, fieldDef.Delimiters, 0, fieldValue);
+            }
+        }
+
+        private static string GetDefaultValue(string baseType)
+        {
+            return baseType switch
+            {
+                "int" => "0",
+                "float" => "0",
+                "string" => "",
+                "bool" => "false",
+                "long" => "0",
+                "double" => "0",
+                _ when _tableLookup.Contains(baseType) => "",
+                _ when _enumLookup.ContainsKey(baseType) => "0",
+                _ => "0"
+            };
+        }
+
+        private static void ValidateInlineKeys(string tableName, string refTypeName, int rowIndex, InlineObjectResult inlineResult)
+        {
+            if (!_tableFieldLookup.TryGetValue(refTypeName, out var fieldDefs)) return;
+
+            var validKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var fd in fieldDefs)
+                validKeys.Add(fd.Key);
+
+            foreach (var namedKey in inlineResult.NamedFields.Keys)
+            {
+                if (!validKeys.Contains(namedKey)
+                    && !namedKey.Equals("id", StringComparison.OrdinalIgnoreCase)
+                    && !namedKey.Equals("key", StringComparison.OrdinalIgnoreCase))
+                {
+                    _inlineErrors.Add(new InlineValidationError
+                    {
+                        TableName = tableName,
+                        RefTypeName = refTypeName,
+                        RowIndex = rowIndex,
+                        UnknownKey = namedKey
+                    });
+                }
+            }
+        }
+
+        public static IReadOnlyList<InlineValidationError> GetInlineErrors() => _inlineErrors;
     }
 }

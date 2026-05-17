@@ -7,6 +7,15 @@ export interface CellRange {
     endCol: number;
 }
 
+export interface DuplicateError {
+    tableName: string;
+    subIndex: string;
+    kind: 'field' | 'id' | 'key';
+    row: number;
+    col: number;
+    message: string;
+}
+
 export class ConfigTable {
     readonly marker: ConfigMarker;
     startRow: number;
@@ -18,6 +27,10 @@ export class ConfigTable {
     comments: string[] = [];
     dataRows: any[][] = [];
     isValid: boolean = false;
+
+    get subIndex(): string {
+        return this.marker.params.length > 1 ? this.marker.params[1] : '';
+    }
 
     constructor(marker: ConfigMarker) {
         this.marker = marker;
@@ -146,5 +159,93 @@ export class ConfigTable {
                 targetSheet.getCell(this.startRow + 2, this.startCol + i).format.font.color = "#FFD700";
             }
         }
+    }
+
+    getDuplicateErrors(): DuplicateError[] {
+        const errors: DuplicateError[] = [];
+        const tableName = this.marker.params[0] || '';
+        const subIndex = this.subIndex;
+
+        const seenKeys = new Map<string, number>();
+        for (let i = 0; i < this.keys.length; i++) {
+            const lowerKey = this.keys[i].toLowerCase();
+            if (seenKeys.has(lowerKey)) {
+                const firstCol = seenKeys.get(lowerKey)!;
+                errors.push({
+                    tableName, subIndex, kind: 'field',
+                    row: this.startRow + 2,
+                    col: this.startCol + i,
+                    message: `字段名 "${this.keys[i]}" 重复（首次出现于第 ${firstCol - this.startCol + 1} 列）`
+                });
+                errors.push({
+                    tableName, subIndex, kind: 'field',
+                    row: this.startRow + 2,
+                    col: firstCol,
+                    message: `字段名 "${this.keys[firstCol - this.startCol]}" 重复（与第 ${i + 1} 列冲突）`
+                });
+            } else {
+                seenKeys.set(lowerKey, this.startCol + i);
+            }
+        }
+
+        let idColIndex = -1;
+        let keyColIndex = -1;
+        for (let i = 0; i < this.keys.length; i++) {
+            const k = this.keys[i].toLowerCase();
+            if (k === 'id') idColIndex = i;
+            if (k === 'key') keyColIndex = i;
+        }
+
+        if (idColIndex >= 0) {
+            const seenIds = new Map<string, number>();
+            for (let r = 0; r < this.dataRows.length; r++) {
+                const raw = (this.dataRows[r]?.[idColIndex]?.toString() || '').trim();
+                if (!raw) continue;
+                if (seenIds.has(raw)) {
+                    const firstRow = seenIds.get(raw)!;
+                    errors.push({
+                        tableName, subIndex, kind: 'id',
+                        row: this.startRow + 3 + r,
+                        col: this.startCol + idColIndex,
+                        message: `ID "${raw}" 重复（首次出现于第 ${firstRow - this.startRow - 2} 行）`
+                    });
+                    errors.push({
+                        tableName, subIndex, kind: 'id',
+                        row: firstRow,
+                        col: this.startCol + idColIndex,
+                        message: `ID "${raw}" 重复（与第 ${r + 1} 行冲突）`
+                    });
+                } else {
+                    seenIds.set(raw, this.startRow + 3 + r);
+                }
+            }
+        }
+
+        if (keyColIndex >= 0) {
+            const seenKeys = new Map<string, number>();
+            for (let r = 0; r < this.dataRows.length; r++) {
+                const raw = (this.dataRows[r]?.[keyColIndex]?.toString() || '').trim();
+                if (!raw) continue;
+                if (seenKeys.has(raw)) {
+                    const firstRow = seenKeys.get(raw)!;
+                    errors.push({
+                        tableName, subIndex, kind: 'key',
+                        row: this.startRow + 3 + r,
+                        col: this.startCol + keyColIndex,
+                        message: `Key "${raw}" 重复（首次出现于第 ${firstRow - this.startRow - 2} 行）`
+                    });
+                    errors.push({
+                        tableName, subIndex, kind: 'key',
+                        row: firstRow,
+                        col: this.startCol + keyColIndex,
+                        message: `Key "${raw}" 重复（与第 ${r + 1} 行冲突）`
+                    });
+                } else {
+                    seenKeys.set(raw, this.startRow + 3 + r);
+                }
+            }
+        }
+
+        return errors;
     }
 }

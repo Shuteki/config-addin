@@ -1,33 +1,24 @@
 /* global document, Excel, Office */
 import { ConfigMarker } from "../models/ConfigMarker";
-import { ConfigTable } from "../models/ConfigTable";
-import { ConfigEnum } from "../models/ConfigEnum";
 import { ConfigPath } from "../models/ConfigPath";
 import { IpcClient } from "../utils/IpcClient";
-import { TypeParser } from "../utils/TypeParser";
-
-function showStatus(message: string, type: 'info' | 'success' | 'error' = 'info') {
-  const statusText = document.getElementById("status-text");
-  if (statusText) {
-    statusText.innerText = message;
-    if (type === 'error') statusText.style.color = "red";
-    else if (type === 'success') statusText.style.color = "green";
-    else statusText.style.color = "#666";
-  }
-}
+import { showStatus } from "../utils/UIHelper";
+import { getWorkbookUrl } from "../utils/WorkbookHelper";
+import { formatActiveSheet as doFormat } from "../services/FormatService";
+import { generateCode as doGenerate } from "../services/GenerateService";
 
 Office.onReady((info) => {
   if (info.host === Office.HostType.Excel) {
     document.getElementById("sideload-msg").style.display = "none";
     document.getElementById("app-body").style.display = "flex";
-    document.getElementById("format-btn").onclick = formatActiveSheet;
+    document.getElementById("format-btn").onclick = doFormat;
     document.getElementById("wrap-t-btn").onclick = wrapSelectedWithTMark;
     document.getElementById("wrap-p-btn").onclick = wrapSelectedWithPMark;
     document.getElementById("wrap-e-btn").onclick = wrapSelectedWithEMark;
     document.getElementById("browse-code-btn").onclick = browseCodeFile;
     document.getElementById("browse-export-btn").onclick = browseExportPath;
-    document.getElementById("gen-current-btn").onclick = () => generateCode("sheet");
-    document.getElementById("gen-workbook-btn").onclick = () => generateCode("workbook");
+    document.getElementById("gen-current-btn").onclick = () => doGenerate("sheet");
+    document.getElementById("gen-workbook-btn").onclick = () => doGenerate("workbook");
     document.getElementById("test-rpc-btn").onclick = testRpcConnection;
   }
 });
@@ -51,15 +42,7 @@ export async function browseCodeFile() {
   try {
     if (browseBtn) browseBtn.disabled = true;
 
-    let workbookUrl = Office.context.document.url;
-    if (!workbookUrl) {
-      workbookUrl = await new Promise<string>((resolve) => {
-        Office.context.document.getFilePropertiesAsync((res) => {
-          resolve(res.status === Office.AsyncResultStatus.Succeeded ? res.value.url : "");
-        });
-      });
-    }
-
+    const workbookUrl = await getWorkbookUrl();
     if (!workbookUrl) {
       showStatus("无法获取路径，请确保已将 Excel 保存到本地磁盘！", "error");
       return;
@@ -115,15 +98,7 @@ export async function browseExportPath() {
   try {
     if (browseBtn) browseBtn.disabled = true;
 
-    let workbookUrl = Office.context.document.url;
-    if (!workbookUrl) {
-      workbookUrl = await new Promise<string>((resolve) => {
-        Office.context.document.getFilePropertiesAsync((res) => {
-          resolve(res.status === Office.AsyncResultStatus.Succeeded ? res.value.url : "");
-        });
-      });
-    }
-
+    const workbookUrl = await getWorkbookUrl();
     if (!workbookUrl) {
       showStatus("无法获取路径，请确保已将 Excel 保存到本地磁盘！", "error");
       return;
@@ -171,147 +146,6 @@ export async function browseExportPath() {
   }
 }
 
-async function getWorkbookUrl(): Promise<string> {
-  let workbookUrl = Office.context.document.url;
-  if (!workbookUrl) {
-    workbookUrl = await new Promise<string>((resolve) => {
-      Office.context.document.getFilePropertiesAsync((res) => {
-        resolve(res.status === Office.AsyncResultStatus.Succeeded ? res.value.url : "");
-      });
-    });
-  }
-  return workbookUrl || "";
-}
-
-export async function generateCode(scope: 'sheet' | 'workbook') {
-  showStatus("正在准备生成代码与数据...", "info");
-  try {
-    const workbookUrl = await getWorkbookUrl();
-    if (!workbookUrl) {
-      showStatus("无法获取工作簿路径，请先将 Excel 保存到本地！", "error");
-      return;
-    }
-
-    await Excel.run(async (context) => {
-      const tables: any[] = [];
-      let codePath = "";
-      let exportPath = "";
-
-      const processSheet = async (sheet: Excel.Worksheet) => {
-        const range = sheet.getUsedRangeOrNullObject();
-
-        range.load(["values", "rowIndex", "columnIndex", "isNullObject"]);
-        await context.sync();
-
-        if (range.isNullObject) return;
-
-        const markers = ConfigMarker.parseFrom2DArray(
-          range.values,
-          range.rowIndex,
-          range.columnIndex,
-          sheet.name
-        );
-
-        for (const marker of markers) {
-          if (marker.type === 'P' || marker.type === 'PATH') {
-            if (!codePath && marker.params[1]) {
-              codePath = marker.params[1];
-            }
-            if (!exportPath && marker.params[0]) {
-              exportPath = marker.params[0];
-            }
-          } else if (marker.type === 'T' || marker.type === 'TABLE') {
-            const table = new ConfigTable(marker);
-            if (table.parse(range.values, range.rowIndex, range.columnIndex)) {
-              const className = table.marker.params[0];
-              if (className && className.trim()) {
-                const fieldInfos = TypeParser.parse(table.keys, table.types);
-
-                tables.push({
-                  className: className.trim(),
-                  fields: fieldInfos.map((f, idx) => ({
-                    key: table.keys[idx], 
-                    rawType: f.rawType,
-                    baseType: f.baseType,
-                    delimiters: f.delimiters,
-                    comment: table.comments[idx] || "" 
-                  })),
-                  dataRows: table.dataRows 
-                });
-              }
-            }
-          } else if (marker.type === 'E' || marker.type === 'ENUM') {
-            const configEnum = new ConfigEnum(marker);
-            if (configEnum.parse(range.values, range.rowIndex, range.columnIndex)) {
-              const enumName = configEnum.marker.params[0];
-              if (enumName && enumName.trim()) {
-                tables.push({
-                  className: enumName.trim(),
-                  isEnum: true,
-                  isFlag: configEnum.isFlag,
-                  fields: configEnum.enumKeys.map((key, idx) => ({
-                    key: key,
-                    value: configEnum.enumValues[idx] || "",
-                    comment: configEnum.enumComments[idx] || ""
-                  }))
-                });
-              }
-            }
-          }
-        }
-      };
-
-      if (scope === "sheet") {
-        const activeSheet = context.workbook.worksheets.getActiveWorksheet();
-        activeSheet.load("name");
-        await context.sync();
-        await processSheet(activeSheet);
-      } else {
-        const sheets = context.workbook.worksheets;
-        sheets.load("items/name");
-        await context.sync();
-        for (const sheet of sheets.items) {
-          await processSheet(sheet);
-        }
-      }
-
-      if (tables.length === 0) {
-        showStatus("未找到有效的配置表，请先创建 T 标记！", "error");
-        return;
-      }
-
-      if (!codePath) {
-        showStatus("未配置代码路径，请先点击 [配置代码路径] 按钮！", "error");
-        return;
-      }
-
-      if (!exportPath) {
-        showStatus("未配置数据导出路径，请先点击 [配置数据路径] 按钮！", "error");
-        return;
-      }
-
-      showStatus(`正在生成 ${tables.length} 个配置表...`, "info");
-
-      const res = await IpcClient.send("GenerateAll", {
-        workbookUrl,
-        codePath,
-        exportPath,
-        tables
-      });
-
-      if (!res.success) {
-        showStatus("❌ 生成失败: " + res.message, "error");
-        return;
-      }
-
-      showStatus(`✅ 代码与数据生成完成！`, "success");
-    });
-  } catch (error: any) {
-    showStatus("操作失败：" + error.message, "error");
-  }
-}
-
-/** T标记：将选中区域包装为 ♂T<内容> 格式 */
 export async function wrapSelectedWithTMark() {
   await Excel.run(async (context) => {
     const range = context.workbook.getSelectedRange();
@@ -326,7 +160,6 @@ export async function wrapSelectedWithTMark() {
   });
 }
 
-/** P标记：将选中区域包装为 ♂P<,内容> 格式 */
 export async function wrapSelectedWithPMark() {
   await Excel.run(async (context) => {
     const range = context.workbook.getSelectedRange();
@@ -341,7 +174,6 @@ export async function wrapSelectedWithPMark() {
   });
 }
 
-/** E标记：将选中区域包装为 ♂E<内容> 格式 */
 export async function wrapSelectedWithEMark() {
   await Excel.run(async (context) => {
     const range = context.workbook.getSelectedRange();
@@ -354,71 +186,4 @@ export async function wrapSelectedWithEMark() {
     }));
     await context.sync();
   });
-}
-
-/** 核心格式化功能 */
-export async function formatActiveSheet() {
-  try {
-    await Excel.run(async (context) => {
-      const activeSheet = context.workbook.worksheets.getActiveWorksheet();
-      const range = activeSheet.getUsedRangeOrNullObject();
-
-      activeSheet.load("name");
-      activeSheet.showGridlines = false;
-      range.load(["values", "rowIndex", "columnIndex", "isNullObject"]);
-
-      await context.sync();
-
-      if (range.isNullObject) {
-        showStatus("未检测到数据区域", "info");
-        return;
-      }
-
-      const markers = ConfigMarker.parseFrom2DArray(
-        range.values,
-        range.rowIndex,
-        range.columnIndex,
-        activeSheet.name
-      );
-
-      const enumRanges: { startRow: number; endRow: number; startCol: number; endCol: number }[] = [];
-      for (const marker of markers) {
-        if (marker.type === 'E' || marker.type === 'ENUM') {
-          const configEnum = new ConfigEnum(marker);
-          if (configEnum.parse(range.values, range.rowIndex, range.columnIndex)) {
-            enumRanges.push({
-              startRow: configEnum.startRow,
-              endRow: configEnum.endRow,
-              startCol: configEnum.startCol,
-              endCol: configEnum.endCol,
-            });
-          }
-        }
-      }
-
-      for (const marker of markers) {
-        if (marker.type === 'T' || marker.type === 'TABLE') {
-          const table = new ConfigTable(marker);
-          const isValid = table.parse(range.values, range.rowIndex, range.columnIndex);
-          if (isValid) {
-            table.format(activeSheet, enumRanges);
-          }
-        } else if (marker.type === 'P' || marker.type === 'PATH') {
-          const configPath = new ConfigPath(marker);
-          configPath.format(activeSheet);
-        } else if (marker.type === 'E' || marker.type === 'ENUM') {
-          const configEnum = new ConfigEnum(marker);
-          const isValid = configEnum.parse(range.values, range.rowIndex, range.columnIndex);
-          if (isValid) {
-            configEnum.format(activeSheet);
-          }
-        }
-      }
-
-      await context.sync();
-      showStatus("格式化完成，处理了 " + markers.length + " 个标记", "success");
-    });
-  } catch (error: any) {
-    showStatus("格式化失败：" + error.message, "error");
-  }
 }

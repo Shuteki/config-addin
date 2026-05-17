@@ -148,6 +148,7 @@ namespace ConfigCore.Services
                         foreach (var table in tablesProp.EnumerateArray())
                         {
                             string className = table.TryGetProperty("className", out var cnProp) ? cnProp.GetString() ?? "" : "";
+                            string subIndex = table.TryGetProperty("subIndex", out var siProp) ? siProp.GetString() ?? "" : "";
                             bool isEnum = table.TryGetProperty("isEnum", out var ieProp) && ieProp.GetBoolean();
                             bool isFlag = table.TryGetProperty("isFlag", out var ifProp) && ifProp.GetBoolean();
                             var fields = new List<dynamic>();
@@ -199,7 +200,7 @@ namespace ConfigCore.Services
                                 }
                             }
 
-                            tables.Add(new { className, fields, dataRows, isEnum, isFlag });
+                            tables.Add(new { className, subIndex, fields, dataRows, isEnum, isFlag });
                         }
                     }
                 }
@@ -217,8 +218,23 @@ namespace ConfigCore.Services
                 int updatedCount = CSharpGenerator.UpdateCodeFile(absoluteCodePath, tables);
                 BinaryExporter.Export(absoluteExportPath, tables);
 
+                var inlineErrors = BinaryExporter.GetInlineErrors();
+                string summary = $"代码与数据生成成功！共 {updatedCount} 个配置表";
+                if (inlineErrors.Count > 0)
+                {
+                    var errorMessages = inlineErrors
+                        .GroupBy(e => new { e.TableName, e.RefTypeName })
+                        .Select(g => $"  {g.Key.TableName}→{g.Key.RefTypeName}: 未知 key [{string.Join(", ", g.Select(e => e.UnknownKey).Distinct())}]")
+                        .ToList();
+                    string warning = "\n⚠️ 内联对象字段校验警告:\n" + string.Join("\n", errorMessages);
+                    Console.ForegroundColor = ConsoleColor.Yellow;
+                    Console.WriteLine(warning);
+                    Console.ResetColor();
+                    summary += warning;
+                }
+
                 Console.WriteLine($"[双轨生成] 代码已更新 {absoluteCodePath}，数据已导出 {absoluteExportPath}，共 {updatedCount} 个配置表");
-                return Results.Json(ConfigCore.Models.IpcResponse.Ok(new { message = "代码与数据生成成功！" }));
+                return Results.Json(ConfigCore.Models.IpcResponse.Ok(new { message = summary, inlineWarnings = inlineErrors.Select(e => new { e.TableName, e.RefTypeName, e.RowIndex, e.UnknownKey }).ToList() }));
             }
             catch (Exception ex)
             {

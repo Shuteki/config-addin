@@ -17,9 +17,15 @@ public static class ConfigLoader
 
         foreach (var asset in configFiles)
         {
-            // 2. 通过文件名，精准寻找对应的 C# 强类型 (例如 "c_Drop" -> typeof(c_Drop))
-            // 注意：如果你以后给配表加了 namespace（命名空间），这里要写全名，比如 "MyGame.Configs." + asset.name
             Type configType = Type.GetType(asset.name);
+
+            if (configType == null)
+            {
+                string baseName = ResolveSubTableBaseName(asset.name);
+                if (baseName != null)
+                    configType = Type.GetType(baseName);
+            }
+
             if (configType == null)
             {
                 UnityEngine.Debug.LogWarning($"[ConfigLoader] 找不到与配置文件 {asset.name}.bytes 对应的 C# 类，是否忘记生成代码了？");
@@ -45,5 +51,19 @@ public static class ConfigLoader
 
         sw.Stop();
         UnityEngine.Debug.Log($"✅ [ConfigLoader] 配置表全自动加载完毕！共挂载 {loadedCount} 张表，总耗时: {sw.ElapsedMilliseconds} ms");
+    }
+
+    private static string ResolveSubTableBaseName(string fileName)
+    {
+        int lastUnderscore = fileName.LastIndexOf('_');
+        if (lastUnderscore <= 0) return null;
+
+        string suffix = fileName.Substring(lastUnderscore + 1);
+        if (string.IsNullOrEmpty(suffix)) return null;
+
+        string baseName = fileName.Substring(0, lastUnderscore);
+        if (Type.GetType(baseName) == null) return null;
+
+        return baseName;
     }
 }

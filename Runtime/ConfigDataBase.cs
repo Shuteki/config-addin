@@ -11,7 +11,7 @@ public class ConfigException : Exception
 
 public abstract class ConfigDataBase
 {
-    public int id { get; protected set; }
+    public long id { get; protected set; }
     public string key { get; protected set; }
 
     public abstract void Parse(BinaryReader br);
@@ -21,11 +21,25 @@ public abstract class ConfigDataBase
 public abstract class ConfigDataBase<T> : ConfigDataBase where T : ConfigDataBase<T>
 {
     private static readonly List<T> Data = new List<T>();
-    private static readonly Dictionary<int, T> DataWithId = new Dictionary<int, T>();
+    private static readonly Dictionary<long, T> DataWithId = new Dictionary<long, T>();
     private static readonly Dictionary<string, T> DataWithKey = new Dictionary<string, T>();
 
     // 静态缓存：用来秒级实例化私有类的强类型委托 factory
     private static readonly Func<T> _instanceFactory;
+
+    protected static T CreateInstance()
+    {
+        return _instanceFactory();
+    }
+
+    public static T LoadInline(BinaryReader br)
+    {
+        T instance = CreateInstance();
+        instance.ParseFields(br);
+        return instance;
+    }
+
+    protected virtual void ParseFields(BinaryReader br) { }
 
     static ConfigDataBase()
     {
@@ -89,7 +103,7 @@ public abstract class ConfigDataBase<T> : ConfigDataBase where T : ConfigDataBas
         return true;
     }
 
-    public static T Get(int id) => DataWithId.TryGetValue(id, out var v) ? v : default;
+    public static T Get(long id) => DataWithId.TryGetValue(id, out var v) ? v : default;
     public static T Get(string key) => DataWithKey.TryGetValue(key, out var v) ? v : default;
     public static List<T> All => Data;
 
@@ -106,7 +120,7 @@ public abstract class ConfigDataBase<T> : ConfigDataBase where T : ConfigDataBas
         if (val != null) return val; // 如果字符串 Key 查到了，直接返回，不再向下走
 
         // 3. 🛡️【次优先兜底】：如果 Key 没查到，再看看它是不是数字，尝试当做 id 去查找
-        if (int.TryParse(refVal, out int idVal))
+        if (long.TryParse(refVal, out long idVal))
         {
             return Get(idVal); // 返回按 ID 查找的结果（找不到也会安全返回 null）
         }

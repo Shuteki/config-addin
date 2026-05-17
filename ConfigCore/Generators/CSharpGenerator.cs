@@ -25,11 +25,19 @@ $CLASS_COMMENTpublic sealed partial class $CLASS_NAME : ConfigDataBase<$CLASS_NA
 {
     private $CLASS_NAME() { }
 
+$WRAPPERS
 $PROPERTIES
+
+    protected override void ParseFields(BinaryReader br)
+    {
+$PARSE_FIELDS
+    }
 
     public override void Parse(BinaryReader br)
     {
-$PARSE_LOGIC
+        this.id = br.ReadInt64();
+        this.key = br.ReadString();
+        ParseFields(br);
     }
 }
 #endregion";
@@ -56,6 +64,11 @@ $PARSE_LOGIC
             foreach (var table in tables)
             {
                 string className = (string)table.className;
+
+                string subIndex = "";
+                try { subIndex = ((string)table.subIndex) ?? ""; } catch { }
+                if (!string.IsNullOrEmpty(subIndex)) continue;
+
                 var fields = table.fields;
                 bool isEnum = false;
                 try { isEnum = (bool)table.isEnum; } catch { }
@@ -72,14 +85,21 @@ $PARSE_LOGIC
                     classCode = GenerateClassCode(className, fields, knownEnumNames, knownTableNames);
                 }
 
-                string regionPattern = $@"#region auto_{Regex.Escape(className)}[\s\S]*?#endregion";
+                string regionPattern = $@"\n*#region auto_{Regex.Escape(className)}[\s\S]*?#endregion\n*";
                 string toClean = classCode.Trim();
-                fileContent = Regex.Replace(fileContent, regionPattern, "").TrimEnd();
-                fileContent += "\n" + toClean + "\n";
+                fileContent = Regex.Replace(fileContent, regionPattern, m =>
+                {
+                    int trailingNewlines = 0;
+                    string v = m.Value;
+                    for (int i = v.Length - 1; i >= 0 && (v[i] == '\n' || v[i] == '\r'); i--)
+                        trailingNewlines++;
+                    return trailingNewlines >= 2 ? "\n" : "";
+                });
+                fileContent += "\n\n" + toClean + "\n";
                 updatedCount++;
             }
 
-            File.WriteAllText(absoluteCodePath, fileContent.TrimEnd() + "\n");
+            File.WriteAllText(absoluteCodePath, NormalizeBlankLines(fileContent));
             return updatedCount;
         }
 
@@ -109,15 +129,21 @@ $PARSE_LOGIC
             return content;
         }
 
+        private static string NormalizeBlankLines(string content)
+        {
+            content = Regex.Replace(content, @"\r\n", "\n");
+            content = Regex.Replace(content, @"\r", "");
+            content = Regex.Replace(content, @"\n{3,}", "\n\n");
+            return content.TrimStart('\n', '\r') + "\n";
+        }
+
         private static string GenerateClassCode(string className, IEnumerable<dynamic> fields,
             HashSet<string> knownEnumNames, HashSet<string> knownTableNames)
         {
             var declarations = new List<string>();
-            var parseLogics = new List<string>();
+            var parseFieldsLogics = new List<string>();
             var classComments = new List<string>();
-
-            parseLogics.Add("        this.id = br.ReadInt32();");
-            parseLogics.Add("        this.key = br.ReadString();");
+            var arrayRefTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var field in fields)
             {
@@ -145,45 +171,81 @@ $PARSE_LOGIC
 
                 bool isRef = knownTableNames.Contains(baseType);
 
+                if (isRef && rank > 0)
+                {
+                    arrayRefTypes.Add(baseType);
+                }
+
                 string summary = !string.IsNullOrWhiteSpace(comment)
                     ? $"    /// <summary> {comment.Trim()} </summary>\n"
                     : "";
 
-                if (rank == 0)
+                if (rank == 0 && isRef)
                 {
-                    if (isRef)
-                    {
-                        declarations.Add($"    private string _{key}_ref;\n{summary}    public {baseType} {key} => {baseType}.ResolveRef(_{key}_ref);");
-                        parseLogics.Add($"        this._{key}_ref = {readMethod};");
-                    }
-                    else
-                    {
-                        declarations.Add($"{summary}    public {baseType} {key} {{ get; private set; }}");
-                        parseLogics.Add($"        this.{key} = {readMethod};");
-                    }
+                    declarations.Add($"    private string _{key}_ref;\n    private {baseType} _{key}_inline;\n    private bool _{key}_isInline;\n{summary}    public {baseType} {key} => _{key}_isInline ? _{key}_inline : {baseType}.ResolveRef(_{key}_ref);");
+                    parseFieldsLogics.Add("        {");
+                    parseFieldsLogics.Add($"            byte _{key}_kind = br.ReadByte();");
+                    parseFieldsLogics.Add($"            if (_{key}_kind == 1)");
+                    parseFieldsLogics.Add("            {");
+                    parseFieldsLogics.Add($"                this._{key}_inline = {baseType}.LoadInline(br);");
+                    parseFieldsLogics.Add($"                this._{key}_isInline = true;");
+                    parseFieldsLogics.Add("            }");
+                    parseFieldsLogics.Add("            else");
+                    parseFieldsLogics.Add("            {");
+                    parseFieldsLogics.Add($"                this._{key}_ref = br.ReadString();");
+                    parseFieldsLogics.Add("            }");
+                    parseFieldsLogics.Add("        }");
                 }
-                else
+                else if (rank == 0)
                 {
+                    declarations.Add($"{summary}    public {baseType} {key} {{ get; private set; }}");
+                    parseFieldsLogics.Add($"        this.{key} = {readMethod};");
+                }
+                else if (isRef)
+                {
+                    string wrapperName = $"RefWrapper_{baseType}";
                     string arrayBrackets = string.Concat(Enumerable.Repeat("[]", rank));
-                    string backingFieldName = isRef ? $"_{key}_refs" : key;
-                    string backingFieldType = (isRef ? "string" : baseType) + arrayBrackets;
+                    string backingFieldName = $"_{key}_data";
+                    string backingFieldType = $"{wrapperName}{arrayBrackets}";
 
-                    if (isRef)
+                    if (rank == 1)
                     {
-                        if (rank == 1) declarations.Add($"    private {backingFieldType} {backingFieldName};\n{summary}    public List<{baseType}> {key} => {backingFieldName}?.Select(k => {baseType}.ResolveRef(k)).ToList();");
-                        else if (rank == 2) declarations.Add($"    private {backingFieldType} {backingFieldName};\n{summary}    public List<List<{baseType}>> {key} => {backingFieldName}?.Select(row => row.Select(k => {baseType}.ResolveRef(k)).ToList()).ToList();");
+                        declarations.Add($"    private {backingFieldType} {backingFieldName};\n{summary}    public List<{baseType}> {key} => {backingFieldName}?.Select(x => x.Value).ToList();");
+                    }
+                    else if (rank == 2)
+                    {
+                        declarations.Add($"    private {backingFieldType} {backingFieldName};\n{summary}    public List<List<{baseType}>> {key} => {backingFieldName}?.Select(row => row.Select(x => x.Value).ToList()).ToList();");
                     }
                     else
                     {
-                        declarations.Add($"{summary}    public {backingFieldType} {key} {{ get; private set; }}");
+                        declarations.Add($"    private {backingFieldType} {backingFieldName};\n{summary}    public {baseType}{arrayBrackets} {key} {{ get; private set; }}");
                     }
 
                     StringBuilder parseSb = new StringBuilder();
                     parseSb.AppendLine("        {");
-                    GenerateArrayParseRecursive(parseSb, $"this.{backingFieldName}", isRef ? "string" : baseType, rank, 0, "            ", readMethod);
+                    GenerateArrayParseRecursive(parseSb, $"this.{backingFieldName}", wrapperName, rank, 0, "            ", baseType, isRef: true);
                     parseSb.Append("        }");
-                    parseLogics.Add(parseSb.ToString());
+                    parseFieldsLogics.Add(parseSb.ToString());
                 }
+                else
+                {
+                    string arrayBrackets = string.Concat(Enumerable.Repeat("[]", rank));
+                    string backingFieldType = baseType + arrayBrackets;
+
+                    declarations.Add($"{summary}    public {backingFieldType} {key} {{ get; private set; }}");
+
+                    StringBuilder parseSb = new StringBuilder();
+                    parseSb.AppendLine("        {");
+                    GenerateArrayParseRecursive(parseSb, $"this.{key}", baseType, rank, 0, "            ", baseType, isRef: false);
+                    parseSb.Append("        }");
+                    parseFieldsLogics.Add(parseSb.ToString());
+                }
+            }
+
+            var wrapperCode = new StringBuilder();
+            foreach (var rt in arrayRefTypes)
+            {
+                wrapperCode.AppendLine(GenerateRefWrapper(rt));
             }
 
             string classCommentStr = classComments.Count > 0
@@ -193,8 +255,20 @@ $PARSE_LOGIC
             return ClassTemplate
                 .Replace("$CLASS_NAME", className)
                 .Replace("$CLASS_COMMENT", classCommentStr)
+                .Replace("$WRAPPERS", wrapperCode.ToString())
                 .Replace("$PROPERTIES", string.Join("\n\n", declarations.Where(d => !string.IsNullOrEmpty(d))))
-                .Replace("$PARSE_LOGIC", string.Join("\n", parseLogics));
+                .Replace("$PARSE_FIELDS", string.Join("\n", parseFieldsLogics));
+        }
+
+        private static string GenerateRefWrapper(string refType)
+        {
+            return $@"    private struct RefWrapper_{refType}
+    {{
+        public string refKey;
+        public {refType} inlineObj;
+        public bool isInline;
+        public {refType} Value => isInline ? inlineObj : {refType}.ResolveRef(refKey);
+    }}";
         }
 
         private static string GetReadMethod(string baseType, HashSet<string> knownEnumNames, HashSet<string> knownTableNames)
@@ -212,11 +286,11 @@ $PARSE_LOGIC
                 "double" => "br.ReadDouble()",
                 _ when isEnumType => $"({baseType})br.ReadInt32()",
                 _ when isRefType => "br.ReadString()",
-                _ => throw new Exception($"未识别的基础类型: {baseType}")
+                _ => throw new Exception($"类型 \"{baseType}\" 不是基础类型，且未找到对应的配置表或枚举定义。请检查是否缺少 ♂T<{baseType}> 或 ♂E<{baseType}> 标记")
             };
         }
 
-        private static void GenerateArrayParseRecursive(StringBuilder sb, string fieldAccess, string type, int rank, int currentDim, string indent, string readMethod)
+        private static void GenerateArrayParseRecursive(StringBuilder sb, string fieldAccess, string type, int rank, int currentDim, string indent, string realRefType, bool isRef)
         {
             string lenVar = "len" + currentDim;
             string indexVar = "i" + currentDim;
@@ -230,13 +304,44 @@ $PARSE_LOGIC
             string nextFieldAccess = $"{fieldAccess}[{indexVar}]";
             if (currentDim == rank - 1)
             {
-                sb.AppendLine($"{indent}    {nextFieldAccess} = {readMethod};");
+                if (isRef)
+                {
+                    sb.AppendLine($"{indent}    {nextFieldAccess} = new {type}();");
+                    sb.AppendLine($"{indent}    byte _kind = br.ReadByte();");
+                    sb.AppendLine($"{indent}    if (_kind == 1)");
+                    sb.AppendLine($"{indent}    {{");
+                    sb.AppendLine($"{indent}        {nextFieldAccess}.inlineObj = {realRefType}.LoadInline(br);");
+                    sb.AppendLine($"{indent}        {nextFieldAccess}.isInline = true;");
+                    sb.AppendLine($"{indent}    }}");
+                    sb.AppendLine($"{indent}    else");
+                    sb.AppendLine($"{indent}    {{");
+                    sb.AppendLine($"{indent}        {nextFieldAccess}.refKey = br.ReadString();");
+                    sb.AppendLine($"{indent}    }}");
+                }
+                else
+                {
+                    sb.AppendLine($"{indent}    {nextFieldAccess} = br.Read{GetReadTypeSuffix(type)}();");
+                }
             }
             else
             {
-                GenerateArrayParseRecursive(sb, nextFieldAccess, type, rank, currentDim + 1, indent + "    ", readMethod);
+                GenerateArrayParseRecursive(sb, nextFieldAccess, type, rank, currentDim + 1, indent + "    ", realRefType, isRef);
             }
             sb.AppendLine($"{indent}}}");
+        }
+
+        private static string GetReadTypeSuffix(string type)
+        {
+            return type switch
+            {
+                "int" => "Int32",
+                "float" => "Single",
+                "string" => "String",
+                "bool" => "Boolean",
+                "long" => "Int64",
+                "double" => "Double",
+                _ => "Int32"
+            };
         }
 
         private const string EnumTemplate = @"#region auto_$ENUM_NAME

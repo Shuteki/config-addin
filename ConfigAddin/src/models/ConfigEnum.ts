@@ -1,5 +1,12 @@
 import { ConfigMarker } from "./ConfigMarker";
 
+export interface EnumDuplicateError {
+    enumName: string;
+    row: number;
+    col: number;
+    message: string;
+}
+
 export class ConfigEnum {
     readonly marker: ConfigMarker;
     startRow: number;
@@ -100,5 +107,34 @@ export class ConfigEnum {
         if (!enumName || enumName.trim() === '') {
             markCell.format.fill.color = "red";
         }
+    }
+
+    getDuplicateErrors(): EnumDuplicateError[] {
+        const errors: EnumDuplicateError[] = [];
+        const enumName = this.marker.params[0] || '';
+
+        const seen = new Map<string, number>();
+        for (let i = 0; i < this.enumKeys.length; i++) {
+            const lower = this.enumKeys[i].toLowerCase();
+            if (seen.has(lower)) {
+                const firstRow = seen.get(lower)!;
+                errors.push({
+                    enumName,
+                    row: this.startRow + 1 + i,
+                    col: this.startCol,
+                    message: `枚举成员 "${this.enumKeys[i]}" 重复（首次出现于第 ${firstRow - this.startRow} 行）`
+                });
+                errors.push({
+                    enumName,
+                    row: firstRow,
+                    col: this.startCol,
+                    message: `枚举成员 "${this.enumKeys[firstRow - this.startRow - 1]}" 重复（与第 ${i + 1} 行冲突）`
+                });
+            } else {
+                seen.set(lower, this.startRow + 1 + i);
+            }
+        }
+
+        return errors;
     }
 }
