@@ -102,7 +102,7 @@ namespace ConfigCore.Generators
             }
 
             var basicTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                { "int", "float", "string", "bool", "long", "double" };
+                { "int", "float", "string", "bool", "long", "double", "RPN" };
             var missingRefs = new List<(string TableName, string MissingType, string FieldKey)>();
 
             foreach (var table in declarationTables)
@@ -319,9 +319,11 @@ namespace ConfigCore.Generators
                 bool foundInDecl = declarationFields.Any(d => d.Key.Equals(fieldKey, StringComparison.OrdinalIgnoreCase));
                 if (!foundInDecl)
                 {
-                    Console.ForegroundColor = ConsoleColor.Yellow;
-                    Console.WriteLine($"[警告] 附属分表 {className}_{subIndex} 中包含声明表未定义的字段 \"{fieldKey}\"，该字段将被忽略。");
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    string errMsg = $"[错误] 附属分表 {className}_{subIndex} 中配置了未知字段 \"{fieldKey}\"！\n架构规范约束：所有字段的类型（Schema）必须在主表（如 ♂T<{className}>）中统一声明！请前往主表补充该字段。";
+                    Console.Error.WriteLine(errMsg);
                     Console.ResetColor();
+                    throw new Exception(errMsg);
                 }
             }
 
@@ -635,6 +637,11 @@ namespace ConfigCore.Generators
             else if (baseType == "double")
             {
                 bw.Write(double.TryParse(value, out double v) ? v : 0d);
+            }
+            else if (baseType == "RPN")
+            {
+                var instructions = RpnCompiler.Compile(value);
+                RpnCompiler.Serialize(instructions, bw);
             }
             else
             {

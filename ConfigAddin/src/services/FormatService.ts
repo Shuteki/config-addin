@@ -77,6 +77,42 @@ export async function formatActiveSheet() {
 
       const tableNames = new Set(globalKeyDict.keys());
 
+      const allTableNames = new Set(tableNames);
+      const allEnumNames = new Set(enumNames);
+
+      try {
+        const sheets = context.workbook.worksheets;
+        sheets.load('items');
+        await context.sync();
+
+        const otherRanges: { sheet: Excel.Worksheet; range: Excel.Range }[] = [];
+        for (const sheet of sheets.items) {
+          if (sheet.name === activeSheet.name) continue;
+          const otherRange = sheet.getUsedRangeOrNullObject();
+          otherRange.load(["values", "rowIndex", "columnIndex", "isNullObject"]);
+          otherRanges.push({ sheet, range: otherRange });
+          sheet.load('name');
+        }
+
+        await context.sync();
+
+        for (const { sheet, range } of otherRanges) {
+          if (range.isNullObject) continue;
+          const otherMarkers = ConfigMarker.parseFrom2DArray(
+            range.values, range.rowIndex, range.columnIndex, sheet.name
+          );
+          for (const m of otherMarkers) {
+            if (m.type === 'T' || m.type === 'TABLE') {
+              allTableNames.add(m.params[0]);
+            } else if (m.type === 'E' || m.type === 'ENUM') {
+              allEnumNames.add(m.params[0]);
+            }
+          }
+        }
+      } catch {
+        // 跨Sheet扫描失败时退回到仅检查当前Sheet
+      }
+
       const allEnumDupErrors: { enumName: string; row: number; col: number; message: string }[] = [];
       for (const marker of markers) {
         if (marker.type === 'E' || marker.type === 'ENUM') {
@@ -97,7 +133,7 @@ export async function formatActiveSheet() {
         return;
       }
 
-      const missingRefs = findMissingTableReferences(parsedTables, tableNames, enumNames);
+      const missingRefs = findMissingTableReferences(parsedTables, allTableNames, allEnumNames);
       if (missingRefs.length > 0) {
         for (const ref of missingRefs) {
           const table = parsedTables.find(t => t.marker.params[0] === ref.tableName);

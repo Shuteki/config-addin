@@ -1,6 +1,6 @@
 import { ConfigTable } from "../models/ConfigTable";
 
-const BASIC_TYPES = new Set(["int", "float", "string", "bool", "long", "double"]);
+const BASIC_TYPES = new Set(["int", "float", "string", "bool", "long", "double", "RPN"]);
 
 export function extractInlineKeys(cellValue: string): string[] {
   const trimmed = cellValue.trim();

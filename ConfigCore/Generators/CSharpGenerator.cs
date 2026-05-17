@@ -25,6 +25,11 @@ $CLASS_COMMENTpublic sealed partial class $CLASS_NAME : ConfigDataBase<$CLASS_NA
 {
     private $CLASS_NAME() { }
 
+    static $CLASS_NAME()
+    {
+        CreateInstanceFunc = () => new $CLASS_NAME();
+    }
+
 $WRAPPERS
 $PROPERTIES
 
@@ -157,6 +162,16 @@ $PARSE_FIELDS
                     {
                         classComments.Add(comment.Trim());
                     }
+                    continue;
+                }
+
+                if (baseType == "RPN")
+                {
+                    string rpnSummary = !string.IsNullOrWhiteSpace(comment)
+                        ? $"    /// <summary> {comment.Trim()} </summary>\n"
+                        : "";
+                    declarations.Add($"    private RpnInstruction[] _{key}_raw;\n{rpnSummary}    public RPN {key} => new RPN(_{key}_raw);");
+                    parseFieldsLogics.Add($"        this._{key}_raw = RpnVirtualMachine.Deserialize(br);");
                     continue;
                 }
 
