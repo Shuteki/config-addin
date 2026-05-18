@@ -16,6 +16,9 @@ var app = builder.Build();
 
 app.UseCors("AllowAll");
 
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.MapGet("/ping", () =>
 {
     var time = DateTime.Now.ToString("HH:mm:ss");
@@ -30,4 +33,4 @@ app.MapGet("/ping", () =>
 
 app.MapPost("/api/rpc", (ConfigCore.Models.IpcRequest request) => RpcService.HandleRequest(request));
 
-app.Run("http://localhost:5000");
+app.Run();
