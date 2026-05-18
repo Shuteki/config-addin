@@ -1,12 +1,11 @@
 /* global document, Excel, Office */
-import { ConfigMarker } from "../models/ConfigMarker";
-import { ConfigPath } from "../models/ConfigPath";
 import { IpcClient } from "../utils/IpcClient";
 import { showStatus } from "../utils/UIHelper";
 import { getWorkbookUrl } from "../utils/WorkbookHelper";
 import { formatActiveSheet as doFormat } from "../services/FormatService";
 import { generateCode as doGenerate } from "../services/GenerateService";
 import { cleanSelectedMarkers as doClean } from "../services/CleanService";
+import { scanGlobalContext } from "../services/ScannerService";
 
 Office.onReady((info) => {
   if (info.host === Office.HostType.Excel) {
@@ -40,22 +39,10 @@ export async function browseCodeFile() {
     }
 
     await Excel.run(async (context) => {
-      const activeSheet = context.workbook.worksheets.getActiveWorksheet();
-      const range = activeSheet.getUsedRangeOrNullObject();
+      const globalCtx = await scanGlobalContext(context);
 
-      activeSheet.load("name");
-      range.load(["values", "rowIndex", "columnIndex", "isNullObject"]);
-      await context.sync();
-
-      if (range.isNullObject) {
-        showStatus("当前表格为空，未找到 P 标记", "error");
-        return;
-      }
-
-      const markers = ConfigMarker.parseFrom2DArray(range.values, range.rowIndex, range.columnIndex, activeSheet.name);
-      const pMarker = markers.find(m => m.type === 'P' || m.type === 'PATH');
-      if (!pMarker) {
-        showStatus("当前 Sheet 未找到 P 标记，请先点击 [P标记] 按钮创建一个", "error");
+      if (!globalCtx.pMarkerLocation) {
+        showStatus("整个工作簿未找到 ♂P 标记，请先点击 [♂P 路径] 按钮创建一个！", "error");
         return;
       }
 
@@ -66,13 +53,22 @@ export async function browseCodeFile() {
         return;
       }
 
-      const configPath = new ConfigPath(pMarker);
-      configPath.codePath = res.data.path;
-      configPath.writeBack(activeSheet);
-      configPath.format(activeSheet);
+      const loc = globalCtx.pMarkerLocation;
+      const targetSheet = context.workbook.worksheets.getItem(loc.sheetName);
+      targetSheet.load("name");
+      await context.sync();
+
+      const newString = `♂P<${globalCtx.exportPath},${res.data.path},${globalCtx.rulesPath}>`;
+      const targetRange = targetSheet.getRange(loc.address);
+      targetRange.values = [[newString]];
+      targetRange.format.fill.clear();
+      targetRange.format.font.color = "#A9A9A9";
+      targetRange.format.font.size = 9;
+      targetRange.format.font.italic = true;
+      targetRange.format.font.bold = false;
 
       await context.sync();
-      showStatus(`✅ 代码路径已更新！`, "success");
+      showStatus(`✅ 代码路径已全局更新！`, "success");
     });
   } catch (error: any) {
     showStatus("操作失败：" + error.message, "error");
@@ -96,22 +92,10 @@ export async function browseExportPath() {
     }
 
     await Excel.run(async (context) => {
-      const activeSheet = context.workbook.worksheets.getActiveWorksheet();
-      const range = activeSheet.getUsedRangeOrNullObject();
+      const globalCtx = await scanGlobalContext(context);
 
-      activeSheet.load("name");
-      range.load(["values", "rowIndex", "columnIndex", "isNullObject"]);
-      await context.sync();
-
-      if (range.isNullObject) {
-        showStatus("当前表格为空，未找到 P 标记", "error");
-        return;
-      }
-
-      const markers = ConfigMarker.parseFrom2DArray(range.values, range.rowIndex, range.columnIndex, activeSheet.name);
-      const pMarker = markers.find(m => m.type === 'P' || m.type === 'PATH');
-      if (!pMarker) {
-        showStatus("当前 Sheet 未找到 P 标记，请先点击 [P标记] 按钮创建一个", "error");
+      if (!globalCtx.pMarkerLocation) {
+        showStatus("整个工作簿未找到 ♂P 标记，请先点击 [♂P 路径] 按钮创建一个！", "error");
         return;
       }
 
@@ -122,13 +106,22 @@ export async function browseExportPath() {
         return;
       }
 
-      const configPath = new ConfigPath(pMarker);
-      configPath.exportPath = res.data.path;
-      configPath.writeBack(activeSheet);
-      configPath.format(activeSheet);
+      const loc = globalCtx.pMarkerLocation;
+      const targetSheet = context.workbook.worksheets.getItem(loc.sheetName);
+      targetSheet.load("name");
+      await context.sync();
+
+      const newString = `♂P<${res.data.path},${globalCtx.codePath},${globalCtx.rulesPath}>`;
+      const targetRange = targetSheet.getRange(loc.address);
+      targetRange.values = [[newString]];
+      targetRange.format.fill.clear();
+      targetRange.format.font.color = "#A9A9A9";
+      targetRange.format.font.size = 9;
+      targetRange.format.font.italic = true;
+      targetRange.format.font.bold = false;
 
       await context.sync();
-      showStatus(`✅ 数据路径已更新！`, "success");
+      showStatus(`✅ 数据路径已全局更新！`, "success");
     });
   } catch (error: any) {
     showStatus("操作失败：" + error.message, "error");
@@ -152,22 +145,10 @@ export async function browseRulesFile() {
     }
 
     await Excel.run(async (context) => {
-      const activeSheet = context.workbook.worksheets.getActiveWorksheet();
-      const range = activeSheet.getUsedRangeOrNullObject();
+      const globalCtx = await scanGlobalContext(context);
 
-      activeSheet.load("name");
-      range.load(["values", "rowIndex", "columnIndex", "isNullObject"]);
-      await context.sync();
-
-      if (range.isNullObject) {
-        showStatus("当前表格为空，未找到 P 标记", "error");
-        return;
-      }
-
-      const markers = ConfigMarker.parseFrom2DArray(range.values, range.rowIndex, range.columnIndex, activeSheet.name);
-      const pMarker = markers.find(m => m.type === 'P' || m.type === 'PATH');
-      if (!pMarker) {
-        showStatus("当前 Sheet 未找到 P 标记，请先点击 [P标记] 按钮创建一个", "error");
+      if (!globalCtx.pMarkerLocation) {
+        showStatus("整个工作簿未找到 ♂P 标记，请先点击 [♂P 路径] 按钮创建一个！", "error");
         return;
       }
 
@@ -178,13 +159,22 @@ export async function browseRulesFile() {
         return;
       }
 
-      const configPath = new ConfigPath(pMarker);
-      configPath.rulesPath = res.data.path;
-      configPath.writeBack(activeSheet);
-      configPath.format(activeSheet);
+      const loc = globalCtx.pMarkerLocation;
+      const targetSheet = context.workbook.worksheets.getItem(loc.sheetName);
+      targetSheet.load("name");
+      await context.sync();
+
+      const newString = `♂P<${globalCtx.exportPath},${globalCtx.codePath},${res.data.path}>`;
+      const targetRange = targetSheet.getRange(loc.address);
+      targetRange.values = [[newString]];
+      targetRange.format.fill.clear();
+      targetRange.format.font.color = "#A9A9A9";
+      targetRange.format.font.size = 9;
+      targetRange.format.font.italic = true;
+      targetRange.format.font.bold = false;
 
       await context.sync();
-      showStatus(`✅ 校验规则路径已更新！`, "success");
+      showStatus(`✅ 校验规则路径已全局更新！`, "success");
     });
   } catch (error: any) {
     showStatus("操作失败：" + error.message, "error");
@@ -195,42 +185,63 @@ export async function browseRulesFile() {
 
 export async function wrapSelectedWithTMark() {
   await Excel.run(async (context) => {
-    const range = context.workbook.getSelectedRange();
-    range.load("values");
+    const rangeAreas = context.workbook.getSelectedRanges();
+    rangeAreas.load("areas");
     await context.sync();
 
-    range.values = range.values.map(row => row.map(val => {
-      if (typeof val === "string" && val.startsWith("♂")) return val;
-      return val ? `♂T<${val}>` : "♂T<>";
-    }));
+    for (const area of rangeAreas.areas.items) {
+      const cell = area.getCell(0, 0);
+      cell.load("values");
+      await context.sync();
+
+      const val = cell.values[0][0];
+      if (typeof val === "string" && val.startsWith("♂")) continue;
+      cell.values = [[val ? `♂T<${val}>` : "♂T<>"]];
+      cell.format.font.color = "#0078d4";
+      cell.format.font.bold = true;
+    }
     await context.sync();
   });
 }
 
 export async function wrapSelectedWithPMark() {
   await Excel.run(async (context) => {
-    const range = context.workbook.getSelectedRange();
-    range.load("values");
+    const rangeAreas = context.workbook.getSelectedRanges();
+    rangeAreas.load("areas");
     await context.sync();
 
-    range.values = range.values.map(row => row.map(val => {
-      if (typeof val === "string" && val.startsWith("♂")) return val;
-      return val ? `♂P<,${val}>` : "♂P<,>";
-    }));
+    for (const area of rangeAreas.areas.items) {
+      const cell = area.getCell(0, 0);
+      cell.load("values");
+      await context.sync();
+
+      const val = cell.values[0][0];
+      if (typeof val === "string" && val.startsWith("♂")) continue;
+      cell.values = [[val ? `♂P<${val}>` : "♂P<DataPath,CodePath,RulesPath>"]];
+      cell.format.font.color = "#0078d4";
+      cell.format.font.bold = true;
+    }
     await context.sync();
   });
 }
 
 export async function wrapSelectedWithEMark() {
   await Excel.run(async (context) => {
-    const range = context.workbook.getSelectedRange();
-    range.load("values");
+    const rangeAreas = context.workbook.getSelectedRanges();
+    rangeAreas.load("areas");
     await context.sync();
 
-    range.values = range.values.map(row => row.map(val => {
-      if (typeof val === "string" && val.startsWith("♂")) return val;
-      return val ? `♂E<${val}>` : "♂E<>";
-    }));
+    for (const area of rangeAreas.areas.items) {
+      const cell = area.getCell(0, 0);
+      cell.load("values");
+      await context.sync();
+
+      const val = cell.values[0][0];
+      if (typeof val === "string" && val.startsWith("♂")) continue;
+      cell.values = [[val ? `♂E<${val}>` : "♂E<>"]];
+      cell.format.font.color = "#0078d4";
+      cell.format.font.bold = true;
+    }
     await context.sync();
   });
 }

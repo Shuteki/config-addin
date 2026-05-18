@@ -18,65 +18,62 @@ export async function cleanSelectedMarkers() {
     await Excel.run(async (context) => {
       const globalCtx = await scanGlobalContext(context);
 
-      const range = context.workbook.getSelectedRange();
-      range.load(["values", "rowCount", "columnCount"]);
+      const rangeAreas = context.workbook.getSelectedRanges();
+      rangeAreas.load("areas");
       await context.sync();
-
-      const values = range.values as string[][];
-      const rowCount = range.rowCount;
-      const colCount = range.columnCount;
 
       const itemsToDelete: { className: string; type: string }[] = [];
       let processedCount = 0;
 
-      const modifiedValues: string[][] = [];
-      for (let r = 0; r < rowCount; r++) {
-        const newRow: string[] = [];
-        for (let c = 0; c < colCount; c++) {
-          const cellValue = values[r]?.[c];
-          if (typeof cellValue !== "string" || !cellValue.includes("♂")) {
-            newRow.push(cellValue ?? "");
-            continue;
-          }
+      for (const range of rangeAreas.areas.items) {
+        range.load(["values", "rowIndex", "columnIndex"]);
+        await context.sync();
 
-          let replaced = cellValue;
-          MARKER_REGEX.lastIndex = 0;
+        const values = range.values as string[][];
+        let areaHasChanged = false;
 
-          let match: RegExpExecArray | null;
-          while ((match = MARKER_REGEX.exec(cellValue)) !== null) {
-            const fullMatch = match[0];
-            const type = match[1];
-            const paramsStr = match[2];
-            const coreName = paramsStr.split(",")[0].trim();
+        for (let r = 0; r < values.length; r++) {
+          for (let c = 0; c < values[r].length; c++) {
+            const cellValue = String(values[r][c] || "");
+            if (!cellValue.includes("♂")) continue;
 
-            if (coreName) {
-              replaced = replaced.replace(fullMatch, coreName);
-              processedCount++;
+            let replaced = cellValue;
+            MARKER_REGEX.lastIndex = 0;
 
-              if (type === "T" || type === "E") {
-                itemsToDelete.push({ className: coreName, type });
+            let match: RegExpExecArray | null;
+            while ((match = MARKER_REGEX.exec(cellValue)) !== null) {
+              const fullMatch = match[0];
+              const type = match[1];
+              const paramsStr = match[2];
+              const coreName = paramsStr.split(",")[0].trim();
+
+              if (coreName) {
+                replaced = replaced.replace(fullMatch, coreName);
+                processedCount++;
+
+                if (type === "T" || type === "E") {
+                  itemsToDelete.push({ className: coreName, type });
+                }
               }
             }
-          }
 
-          if (replaced !== cellValue) {
-            const cell = range.getCell(r, c);
-            cell.format.fill.color = "#D3D3D3";
-            cell.format.font.color = "#808080";
-            cell.format.font.strikethrough = true;
-          }
+            if (replaced !== cellValue) {
+              values[r][c] = replaced;
+              areaHasChanged = true;
 
-          newRow.push(replaced);
+              const cell = range.getCell(r, c);
+              cell.format.fill.color = "#D3D3D3";
+              cell.format.font.color = "#808080";
+              cell.format.font.strikethrough = true;
+            }
+          }
         }
-        modifiedValues.push(newRow);
+
+        if (areaHasChanged) {
+          range.values = values;
+        }
       }
 
-      if (processedCount === 0) {
-        showStatus("选中区域内未发现任何 ♂ 标记，无需清理！", "info");
-        return;
-      }
-
-      range.values = modifiedValues;
       await context.sync();
 
       if (itemsToDelete.length > 0) {
