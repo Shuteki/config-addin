@@ -47,6 +47,31 @@ $PARSE_FIELDS
 }
 #endregion";
 
+        public static int DeleteCodeRegions(string codePath, List<string> classNames)
+        {
+            if (!File.Exists(codePath)) return 0;
+
+            string fileContent = File.ReadAllText(codePath);
+            int deletedCount = 0;
+
+            foreach (var className in classNames)
+            {
+                string regionPattern = $@"\n*#region auto_{Regex.Escape(className)}[\s\S]*?#endregion\n*";
+                int beforeLength = fileContent.Length;
+                fileContent = Regex.Replace(fileContent, regionPattern, "\n");
+                if (fileContent.Length != beforeLength)
+                    deletedCount++;
+            }
+
+            if (deletedCount > 0)
+            {
+                fileContent = NormalizeBlankLines(fileContent);
+                File.WriteAllText(codePath, fileContent);
+            }
+
+            return deletedCount;
+        }
+
         public static int UpdateCodeFile(string absoluteCodePath, IEnumerable<dynamic> tables)
         {
             string fileContent = EnsureFileAndHeaders(absoluteCodePath);

@@ -757,6 +757,32 @@ namespace ConfigCore.Generators
             }
         }
 
+        public static int DeleteDataFiles(string exportPath, List<string> classNames)
+        {
+            int deletedCount = 0;
+
+            foreach (var className in classNames)
+            {
+                string mainFile = Path.Combine(exportPath, $"{className}.bytes");
+                if (File.Exists(mainFile))
+                {
+                    File.Delete(mainFile);
+                    Console.WriteLine($"[数据清理] 🗑️ 已删除: {className}.bytes");
+                    deletedCount++;
+                }
+
+                var subFiles = Directory.GetFiles(exportPath, $"{className}_*.bytes");
+                foreach (var subFile in subFiles)
+                {
+                    File.Delete(subFile);
+                    Console.WriteLine($"[数据清理] 🗑️ 已删除分表: {Path.GetFileName(subFile)}");
+                    deletedCount++;
+                }
+            }
+
+            return deletedCount;
+        }
+
         public static IReadOnlyList<InlineValidationError> GetInlineErrors() => _inlineErrors;
 
         private static Dictionary<string, (string[] Args, string Expr)> _macrosCache = null;

@@ -23,6 +23,7 @@ namespace ConfigCore.Services
                     "BrowseExportPath" => HandleBrowseExportPath(request),
                     "BrowseRulesFile" => HandleBrowseRulesFile(request),
                     "GenerateAll" => HandleGenerateAll(request),
+                    "DeleteConfigs" => HandleDeleteConfigs(request),
                     _ => Results.Json(ConfigCore.Models.IpcResponse.Fail($"未知的 Action: {request.Action}"))
                 };
             }
@@ -309,6 +310,50 @@ namespace ConfigCore.Services
             catch (Exception ex)
             {
                 return Results.Json(ConfigCore.Models.IpcResponse.Fail("生成失败: " + ex.Message));
+            }
+        }
+
+        public static IResult HandleDeleteConfigs(ConfigCore.Models.IpcRequest request)
+        {
+            try
+            {
+                string workbookUrl = "";
+                string codePath = "";
+                string exportPath = "";
+                var classNames = new List<string>();
+
+                if (request.Payload.ValueKind != JsonValueKind.Undefined)
+                {
+                    if (request.Payload.TryGetProperty("workbookUrl", out var urlProp)) workbookUrl = urlProp.GetString() ?? "";
+                    if (request.Payload.TryGetProperty("codePath", out var cpProp)) codePath = cpProp.GetString() ?? "";
+                    if (request.Payload.TryGetProperty("exportPath", out var epProp)) exportPath = epProp.GetString() ?? "";
+
+                    if (request.Payload.TryGetProperty("items", out var itemsProp) && itemsProp.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in itemsProp.EnumerateArray())
+                        {
+                            string className = item.TryGetProperty("className", out var cn) ? cn.GetString() ?? "" : "";
+                            if (!string.IsNullOrEmpty(className))
+                                classNames.Add(className);
+                        }
+                    }
+                }
+
+                if (classNames.Count == 0)
+                    return Results.Json(ConfigCore.Models.IpcResponse.Fail("没有需要删除的配置项！"));
+
+                string absoluteCodePath = ConvertToAbsolutePath(codePath, workbookUrl);
+                string absoluteExportPath = ConvertToAbsolutePath(exportPath, workbookUrl);
+
+                int deletedCode = CSharpGenerator.DeleteCodeRegions(absoluteCodePath, classNames);
+                int deletedFiles = BinaryExporter.DeleteDataFiles(absoluteExportPath, classNames);
+
+                Console.WriteLine($"[批量清理] 代码块: {deletedCode} 个, 数据文件: {deletedFiles} 个");
+                return Results.Json(ConfigCore.Models.IpcResponse.Ok(new { deletedCode, deletedFiles }));
+            }
+            catch (Exception ex)
+            {
+                return Results.Json(ConfigCore.Models.IpcResponse.Fail("批量删除失败: " + ex.Message));
             }
         }
 

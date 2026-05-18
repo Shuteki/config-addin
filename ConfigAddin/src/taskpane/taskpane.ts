@@ -6,6 +6,7 @@ import { showStatus } from "../utils/UIHelper";
 import { getWorkbookUrl } from "../utils/WorkbookHelper";
 import { formatActiveSheet as doFormat } from "../services/FormatService";
 import { generateCode as doGenerate } from "../services/GenerateService";
+import { cleanSelectedMarkers as doClean } from "../services/CleanService";
 
 Office.onReady((info) => {
   if (info.host === Office.HostType.Excel) {
@@ -20,6 +21,7 @@ Office.onReady((info) => {
     document.getElementById("browse-rules-btn").onclick = browseRulesFile;
     document.getElementById("gen-current-btn").onclick = () => doGenerate("sheet");
     document.getElementById("gen-workbook-btn").onclick = () => doGenerate("workbook");
+    document.getElementById("clean-markers-btn").onclick = doClean;
     document.getElementById("test-rpc-btn").onclick = testRpcConnection;
   }
 });

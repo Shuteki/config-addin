@@ -1,6 +1,7 @@
 import { ConfigMarker } from "../models/ConfigMarker";
 import { ConfigTable } from "../models/ConfigTable";
 import { ConfigEnum } from "../models/ConfigEnum";
+import { scanGlobalContext } from "./ScannerService";
 import { IpcClient } from "../utils/IpcClient";
 import { TypeParser } from "../utils/TypeParser";
 import { getWorkbookUrl } from "../utils/WorkbookHelper";
@@ -26,12 +27,11 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
     }
 
     await Excel.run(async (context) => {
+      const globalCtx = await scanGlobalContext(context);
+
       const tables: any[] = [];
       const parsedTableInstances: { sheet: Excel.Worksheet; table: ConfigTable }[] = [];
       const parsedEnumInstances: { sheet: Excel.Worksheet; ce: ConfigEnum }[] = [];
-      let codePath = "";
-      let exportPath = "";
-      let rulesPath = "";
 
       const processSheet = async (sheet: Excel.Worksheet) => {
         const range = sheet.getUsedRangeOrNullObject();
@@ -49,17 +49,7 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
         );
 
         for (const marker of markers) {
-          if (marker.type === 'P' || marker.type === 'PATH') {
-            if (!codePath && marker.params[1]) {
-              codePath = marker.params[1];
-            }
-            if (!exportPath && marker.params[0]) {
-              exportPath = marker.params[0];
-            }
-            if (!rulesPath && marker.params[2]) {
-              rulesPath = marker.params[2].trim();
-            }
-          } else if (marker.type === 'T' || marker.type === 'TABLE') {
+          if (marker.type === 'T' || marker.type === 'TABLE') {
             const table = new ConfigTable(marker);
             if (table.parse(range.values, range.rowIndex, range.columnIndex)) {
               parsedTableInstances.push({ sheet, table });
@@ -162,12 +152,12 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
         }
       }
 
-      if (!codePath) {
+      if (!globalCtx.codePath) {
         showStatus("未配置代码路径，请先点击 [配置代码路径] 按钮！", "error");
         return;
       }
 
-      if (!exportPath) {
+      if (!globalCtx.exportPath) {
         showStatus("未配置数据导出路径，请先点击 [配置数据路径] 按钮！", "error");
         return;
       }
@@ -180,9 +170,9 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
 
       const res = await IpcClient.send("GenerateAll", {
         workbookUrl,
-        codePath,
-        exportPath,
-        rulesPath,
+        codePath: globalCtx.codePath,
+        exportPath: globalCtx.exportPath,
+        rulesPath: globalCtx.rulesPath,
         tables
       });
 
