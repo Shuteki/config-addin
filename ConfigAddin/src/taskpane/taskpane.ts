@@ -22,20 +22,8 @@ Office.onReady((info) => {
     document.getElementById("gen-current-btn").onclick = () => doGenerate("sheet");
     document.getElementById("gen-workbook-btn").onclick = () => doGenerate("workbook");
     document.getElementById("clean-markers-btn").onclick = doClean;
-    document.getElementById("test-rpc-btn").onclick = testRpcConnection;
   }
 });
-
-export async function testRpcConnection() {
-  showStatus("正在呼叫 C# 后端...", "info");
-  const res = await IpcClient.send("Ping", { time: new Date().toLocaleTimeString() });
-
-  if (res.success) {
-    showStatus("✅ 连接成功：已收到后端的 Pong", "success");
-  } else {
-    showStatus("❌ 连接失败：" + res.message, "error");
-  }
-}
 
 export async function browseCodeFile() {
   const browseBtn = document.getElementById("browse-code-btn") as HTMLButtonElement;

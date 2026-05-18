@@ -5,13 +5,11 @@ export function showStatus(message: string, type: 'info' | 'success' | 'error' =
   if (!statusCon || !statusText) return;
 
   statusText.innerText = message;
-  statusCon.classList.remove("status-error", "status-success", "status-info");
+  statusCon.classList.remove("status-error", "status-success");
 
   if (type === "error") {
     statusCon.classList.add("status-error");
   } else if (type === "success") {
     statusCon.classList.add("status-success");
-  } else {
-    statusCon.classList.add("status-info");
   }
 }

@@ -14,41 +14,41 @@
     </section>
     <main id="app-body" style="display: none;">
         <div class="container">
-            <div class="btn-group">
-                <div class="group-title">🚀 核心操作</div>
+            <div class="card">
+                <div class="card-title">🚀 核心操作</div>
                 <button id="gen-workbook-btn" class="btn btn-primary">生成工作簿</button>
                 <button id="gen-current-btn" class="btn btn-secondary">生成本页</button>
                 <button id="format-btn" class="btn btn-secondary">✨ 格式化当前页</button>
             </div>
 
-            <div class="btn-group">
-                <div class="group-title">✍️ 快捷标记</div>
-                <div class="row-buttons">
+            <div class="card">
+                <div class="card-title">✍️ 快捷标记</div>
+                <div class="grid-buttons">
                     <button id="wrap-t-btn" class="btn btn-tag">♂T 表</button>
                     <button id="wrap-e-btn" class="btn btn-tag">♂E 枚举</button>
                     <button id="wrap-p-btn" class="btn btn-tag">♂P 路径</button>
                 </div>
             </div>
 
-            <div class="btn-group">
-                <div class="group-title">🛠️ 维护与清理</div>
+            <div class="card">
+                <div class="card-title">🛠️ 维护与清理</div>
                 <button id="clean-markers-btn" class="btn btn-danger">🗑️ 清理选中标记</button>
             </div>
 
-            <div class="btn-group config-group">
+            <div class="card config-card">
                 <details>
-                    <summary class="group-title">⚙️ 工程设置 (展开)</summary>
+                    <summary class="card-title outline-none">⚙️ 工程设置 <span class="expand-hint">(点击展开)</span></summary>
                     <div class="details-content">
                         <button id="browse-code-btn" class="btn btn-outline">配置代码路径</button>
                         <button id="browse-export-btn" class="btn btn-outline">配置数据路径</button>
                         <button id="browse-rules-btn" class="btn btn-outline">指定校验规则</button>
-                        <button id="test-rpc-btn" class="btn btn-outline">测试 RPC 连接</button>
                     </div>
                 </details>
             </div>
 
             <div id="status-console" class="status-console">
-                <span id="status-text">插件已就绪，等待操作...</span>
+                <div class="console-header">终端就绪</div>
+                <div id="status-text" class="console-body">插件已加载，等待操作...</div>
             </div>
         </div>
     </main>
