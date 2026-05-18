@@ -135,9 +135,10 @@ function buildGlobalKeyDict(tables) {
         var fieldKeys = new Set();
         for (var _a = 0, _b = table.keys; _a < _b.length; _a++) {
             var key = _b[_a];
-            var lowerKey = key.toLowerCase();
+            var cleanKey = key.split('=')[0].trim();
+            var lowerKey = cleanKey.toLowerCase();
             if (lowerKey !== 'id' && lowerKey !== 'key') {
-                fieldKeys.add(key);
+                fieldKeys.add(lowerKey);
             }
         }
         dict.set(tableName, fieldKeys);
@@ -157,7 +158,7 @@ function validateInlineCells(table, globalKeyDict, activeSheet) {
             var hasBadKey = false;
             for (var _i = 0, inlineKeys_1 = inlineKeys; _i < inlineKeys_1.length; _i++) {
                 var key = inlineKeys_1[_i];
-                if (!targetKeys.has(key)) {
+                if (!targetKeys.has(key.toLowerCase())) {
                     hasBadKey = true;
                     break;
                 }

@@ -225,11 +225,11 @@ $PARSE_FIELDS
 
                     if (rank == 1)
                     {
-                        declarations.Add($"    private {backingFieldType} {backingFieldName};\n{summary}    public List<{baseType}> {key} => {backingFieldName}?.Select(x => x.Value).ToList();");
+                        declarations.Add($"    private {backingFieldType} {backingFieldName};\n{summary}    public {baseType}[] {key} => {backingFieldName}?.Select(x => x.Value).ToArray();");
                     }
                     else if (rank == 2)
                     {
-                        declarations.Add($"    private {backingFieldType} {backingFieldName};\n{summary}    public List<List<{baseType}>> {key} => {backingFieldName}?.Select(row => row.Select(x => x.Value).ToList()).ToList();");
+                        declarations.Add($"    private {backingFieldType} {backingFieldName};\n{summary}    public {baseType}[][] {key} => {backingFieldName}?.Select(row => row.Select(x => x.Value).ToArray()).ToArray();");
                     }
                     else
                     {

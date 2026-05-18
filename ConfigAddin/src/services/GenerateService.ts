@@ -31,6 +31,7 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
       const parsedEnumInstances: { sheet: Excel.Worksheet; ce: ConfigEnum }[] = [];
       let codePath = "";
       let exportPath = "";
+      let rulesPath = "";
 
       const processSheet = async (sheet: Excel.Worksheet) => {
         const range = sheet.getUsedRangeOrNullObject();
@@ -55,6 +56,9 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
             if (!exportPath && marker.params[0]) {
               exportPath = marker.params[0];
             }
+            if (!rulesPath && marker.params[2]) {
+              rulesPath = marker.params[2].trim();
+            }
           } else if (marker.type === 'T' || marker.type === 'TABLE') {
             const table = new ConfigTable(marker);
             if (table.parse(range.values, range.rowIndex, range.columnIndex)) {
@@ -75,7 +79,8 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
                     rawType: f.rawType,
                     baseType: f.baseType,
                     delimiters: f.delimiters,
-                    comment: table.comments[idx] || ""
+                    comment: table.comments[idx] || "",
+                    defaultValue: f.defaultValue || ""
                   })),
                   dataRows: table.dataRows
                 });
@@ -177,6 +182,7 @@ export async function generateCode(scope: 'sheet' | 'workbook') {
         workbookUrl,
         codePath,
         exportPath,
+        rulesPath,
         tables
       });
 

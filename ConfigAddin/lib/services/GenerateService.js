@@ -74,7 +74,7 @@ function generateCode(scope) {
                         return [2 /*return*/];
                     }
                     return [4 /*yield*/, Excel.run(function (context) { return __awaiter(_this, void 0, void 0, function () {
-                            var tables, parsedTableInstances, parsedEnumInstances, codePath, exportPath, processSheet, activeSheet, sheets, _i, _a, sheet, _b, parsedTableInstances_1, _c, sheet, table, dupErrors, _d, dupErrors_1, err, cell, label, _e, parsedEnumInstances_1, _f, sheet, ce, dupErrors, _g, dupErrors_2, err, cell, _h, tables_1, t, res;
+                            var tables, parsedTableInstances, parsedEnumInstances, codePath, exportPath, rulesPath, processSheet, activeSheet, sheets, _i, _a, sheet, _b, parsedTableInstances_1, _c, sheet, table, dupErrors, _d, dupErrors_1, err, cell, label, _e, parsedEnumInstances_1, _f, sheet, ce, dupErrors, _g, dupErrors_2, err, cell, _h, tables_1, t, res;
                             var _this = this;
                             var _j, _k;
                             return __generator(this, function (_l) {
@@ -85,6 +85,7 @@ function generateCode(scope) {
                                         parsedEnumInstances = [];
                                         codePath = "";
                                         exportPath = "";
+                                        rulesPath = "";
                                         processSheet = function (sheet) { return __awaiter(_this, void 0, void 0, function () {
                                             var range, markers, _loop_1, _i, markers_1, marker;
                                             return __generator(this, function (_a) {
@@ -106,6 +107,9 @@ function generateCode(scope) {
                                                                 if (!exportPath && marker.params[0]) {
                                                                     exportPath = marker.params[0];
                                                                 }
+                                                                if (!rulesPath && marker.params[2]) {
+                                                                    rulesPath = marker.params[2].trim();
+                                                                }
                                                             }
                                                             else if (marker.type === 'T' || marker.type === 'TABLE') {
                                                                 var table_1 = new ConfigTable_1.ConfigTable(marker);
@@ -125,7 +129,8 @@ function generateCode(scope) {
                                                                                 rawType: f.rawType,
                                                                                 baseType: f.baseType,
                                                                                 delimiters: f.delimiters,
-                                                                                comment: table_1.comments[idx] || ""
+                                                                                comment: table_1.comments[idx] || "",
+                                                                                defaultValue: f.defaultValue || ""
                                                                             }); }),
                                                                             dataRows: table_1.dataRows
                                                                         });
@@ -261,6 +266,7 @@ function generateCode(scope) {
                                                 workbookUrl: workbookUrl_1,
                                                 codePath: codePath,
                                                 exportPath: exportPath,
+                                                rulesPath: rulesPath,
                                                 tables: tables
                                             })];
                                     case 17:

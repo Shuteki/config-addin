@@ -39,6 +39,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.testRpcConnection = testRpcConnection;
 exports.browseCodeFile = browseCodeFile;
 exports.browseExportPath = browseExportPath;
+exports.browseRulesFile = browseRulesFile;
 exports.wrapSelectedWithTMark = wrapSelectedWithTMark;
 exports.wrapSelectedWithPMark = wrapSelectedWithPMark;
 exports.wrapSelectedWithEMark = wrapSelectedWithEMark;
@@ -60,6 +61,7 @@ Office.onReady(function (info) {
         document.getElementById("wrap-e-btn").onclick = wrapSelectedWithEMark;
         document.getElementById("browse-code-btn").onclick = browseCodeFile;
         document.getElementById("browse-export-btn").onclick = browseExportPath;
+        document.getElementById("browse-rules-btn").onclick = browseRulesFile;
         document.getElementById("gen-current-btn").onclick = function () { return (0, GenerateService_1.generateCode)("sheet"); };
         document.getElementById("gen-workbook-btn").onclick = function () { return (0, GenerateService_1.generateCode)("workbook"); };
         document.getElementById("test-rpc-btn").onclick = testRpcConnection;
@@ -238,6 +240,87 @@ function browseExportPath() {
                 case 4:
                     error_2 = _a.sent();
                     (0, UIHelper_1.showStatus)("操作失败：" + error_2.message, "error");
+                    return [3 /*break*/, 6];
+                case 5:
+                    if (browseBtn)
+                        browseBtn.disabled = false;
+                    return [7 /*endfinally*/];
+                case 6: return [2 /*return*/];
+            }
+        });
+    });
+}
+function browseRulesFile() {
+    return __awaiter(this, void 0, void 0, function () {
+        var browseBtn, workbookUrl_3, error_3;
+        var _this = this;
+        return __generator(this, function (_a) {
+            switch (_a.label) {
+                case 0:
+                    browseBtn = document.getElementById("browse-rules-btn");
+                    if (browseBtn && browseBtn.disabled)
+                        return [2 /*return*/];
+                    (0, UIHelper_1.showStatus)("正在准备选择校验规则文件...", "info");
+                    _a.label = 1;
+                case 1:
+                    _a.trys.push([1, 4, 5, 6]);
+                    if (browseBtn)
+                        browseBtn.disabled = true;
+                    return [4 /*yield*/, (0, WorkbookHelper_1.getWorkbookUrl)()];
+                case 2:
+                    workbookUrl_3 = _a.sent();
+                    if (!workbookUrl_3) {
+                        (0, UIHelper_1.showStatus)("无法获取路径，请确保已将 Excel 保存到本地磁盘！", "error");
+                        return [2 /*return*/];
+                    }
+                    return [4 /*yield*/, Excel.run(function (context) { return __awaiter(_this, void 0, void 0, function () {
+                            var activeSheet, range, markers, pMarker, res, configPath;
+                            return __generator(this, function (_a) {
+                                switch (_a.label) {
+                                    case 0:
+                                        activeSheet = context.workbook.worksheets.getActiveWorksheet();
+                                        range = activeSheet.getUsedRangeOrNullObject();
+                                        activeSheet.load("name");
+                                        range.load(["values", "rowIndex", "columnIndex", "isNullObject"]);
+                                        return [4 /*yield*/, context.sync()];
+                                    case 1:
+                                        _a.sent();
+                                        if (range.isNullObject) {
+                                            (0, UIHelper_1.showStatus)("当前表格为空，未找到 P 标记", "error");
+                                            return [2 /*return*/];
+                                        }
+                                        markers = ConfigMarker_1.ConfigMarker.parseFrom2DArray(range.values, range.rowIndex, range.columnIndex, activeSheet.name);
+                                        pMarker = markers.find(function (m) { return m.type === 'P' || m.type === 'PATH'; });
+                                        if (!pMarker) {
+                                            (0, UIHelper_1.showStatus)("当前 Sheet 未找到 P 标记，请先点击 [P标记] 按钮创建一个", "error");
+                                            return [2 /*return*/];
+                                        }
+                                        (0, UIHelper_1.showStatus)("正在等待选择校验规则文件...", "info");
+                                        return [4 /*yield*/, IpcClient_1.IpcClient.send("BrowseRulesFile", { workbookUrl: workbookUrl_3 })];
+                                    case 2:
+                                        res = _a.sent();
+                                        if (!res.success) {
+                                            (0, UIHelper_1.showStatus)("操作中止: " + res.message, "error");
+                                            return [2 /*return*/];
+                                        }
+                                        configPath = new ConfigPath_1.ConfigPath(pMarker);
+                                        configPath.rulesPath = res.data.path;
+                                        configPath.writeBack(activeSheet);
+                                        configPath.format(activeSheet);
+                                        return [4 /*yield*/, context.sync()];
+                                    case 3:
+                                        _a.sent();
+                                        (0, UIHelper_1.showStatus)("\u2705 \u6821\u9A8C\u89C4\u5219\u8DEF\u5F84\u5DF2\u66F4\u65B0\uFF01", "success");
+                                        return [2 /*return*/];
+                                }
+                            });
+                        }); })];
+                case 3:
+                    _a.sent();
+                    return [3 /*break*/, 6];
+                case 4:
+                    error_3 = _a.sent();
+                    (0, UIHelper_1.showStatus)("操作失败：" + error_3.message, "error");
                     return [3 /*break*/, 6];
                 case 5:
                     if (browseBtn)

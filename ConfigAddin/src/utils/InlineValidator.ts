@@ -109,9 +109,10 @@ export function buildGlobalKeyDict(tables: ConfigTable[]): Map<string, Set<strin
     const tableName = table.marker.params[0];
     const fieldKeys = new Set<string>();
     for (const key of table.keys) {
-      const lowerKey = key.toLowerCase();
+      const cleanKey = key.split('=')[0].trim();
+      const lowerKey = cleanKey.toLowerCase();
       if (lowerKey !== 'id' && lowerKey !== 'key') {
-        fieldKeys.add(key);
+        fieldKeys.add(lowerKey);
       }
     }
     dict.set(tableName, fieldKeys);
@@ -134,7 +135,7 @@ export function validateInlineCells(
       const inlineKeys = extractInlineKeys(cellValue);
       let hasBadKey = false;
       for (const key of inlineKeys) {
-        if (!targetKeys.has(key)) {
+        if (!targetKeys.has(key.toLowerCase())) {
           hasBadKey = true;
           break;
         }

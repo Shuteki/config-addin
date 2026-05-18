@@ -142,7 +142,7 @@ export class ConfigTable {
         keyRange.format.fill.color = "black"; keyRange.format.font.color = "white"; keyRange.format.font.bold = true;
 
         const typePattern = /^([a-zA-Z_][a-zA-Z0-9_]*)(?:\[(.*)\])?$/;
-        const keyPattern = /^([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*=.*)?$/;
+        const keyPattern = /^([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*=.+)?$/;
 
         for (let i = 0; i < this.keys.length; i++) {
             const typeValue = this.types[i];

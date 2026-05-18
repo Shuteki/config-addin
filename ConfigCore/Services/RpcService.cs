@@ -21,6 +21,7 @@ namespace ConfigCore.Services
                     "Ping" => Results.Json(ConfigCore.Models.IpcResponse.Ok(new { message = "Pong" })),
                     "BrowseCodeFile" => HandleBrowseCodeFile(request),
                     "BrowseExportPath" => HandleBrowseExportPath(request),
+                    "BrowseRulesFile" => HandleBrowseRulesFile(request),
                     "GenerateAll" => HandleGenerateAll(request),
                     _ => Results.Json(ConfigCore.Models.IpcResponse.Fail($"未知的 Action: {request.Action}"))
                 };
@@ -128,6 +129,55 @@ namespace ConfigCore.Services
             }
         }
 
+        public static IResult HandleBrowseRulesFile(ConfigCore.Models.IpcRequest request)
+        {
+            try
+            {
+                IntPtr excelActiveHandle = GetForegroundWindow();
+                string selectedPath = "";
+
+                Thread t = new Thread(() =>
+                {
+                    using var dialog = new System.Windows.Forms.OpenFileDialog();
+                    dialog.Title = "请选择校验规则文件 (ValidationRules.txt)";
+                    dialog.Filter = "文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*";
+                    dialog.CheckFileExists = true;
+
+                    if (excelActiveHandle != IntPtr.Zero)
+                    {
+                        var excelOwner = new WindowWrapper(excelActiveHandle);
+                        if (dialog.ShowDialog(excelOwner) == System.Windows.Forms.DialogResult.OK)
+                        {
+                            selectedPath = dialog.FileName;
+                        }
+                    }
+                    else
+                    {
+                        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                        {
+                            selectedPath = dialog.FileName;
+                        }
+                    }
+                });
+
+                t.SetApartmentState(ApartmentState.STA);
+                t.Start();
+                t.Join();
+
+                if (string.IsNullOrEmpty(selectedPath))
+                {
+                    return Results.Json(ConfigCore.Models.IpcResponse.Fail("已取消选择。"));
+                }
+
+                string finalPath = ConvertToRelativePath(selectedPath, request.Payload);
+                return Results.Json(ConfigCore.Models.IpcResponse.Ok(new { path = finalPath }));
+            }
+            catch (Exception ex)
+            {
+                return Results.Json(ConfigCore.Models.IpcResponse.Fail("弹窗失败: " + ex.Message));
+            }
+        }
+
         public static IResult HandleGenerateAll(ConfigCore.Models.IpcRequest request)
         {
             try
@@ -135,6 +185,7 @@ namespace ConfigCore.Services
                 string workbookUrl = "";
                 string codePath = "";
                 string exportPath = "";
+                string rulesPath = "";
                 var tables = new List<dynamic>();
 
                 if (request.Payload.ValueKind != JsonValueKind.Undefined)
@@ -142,6 +193,7 @@ namespace ConfigCore.Services
                     if (request.Payload.TryGetProperty("workbookUrl", out var urlProp)) workbookUrl = urlProp.GetString() ?? "";
                     if (request.Payload.TryGetProperty("codePath", out var cpProp)) codePath = cpProp.GetString() ?? "";
                     if (request.Payload.TryGetProperty("exportPath", out var epProp)) exportPath = epProp.GetString() ?? "";
+                    if (request.Payload.TryGetProperty("rulesPath", out var rpProp)) rulesPath = rpProp.GetString() ?? "";
 
                     if (request.Payload.TryGetProperty("tables", out var tablesProp) && tablesProp.ValueKind == JsonValueKind.Array)
                     {
@@ -234,7 +286,7 @@ namespace ConfigCore.Services
                 string absoluteExportPath = ConvertToAbsolutePath(exportPath, workbookUrl);
 
                 int updatedCount = CSharpGenerator.UpdateCodeFile(absoluteCodePath, tables);
-                BinaryExporter.Export(absoluteExportPath, tables);
+                BinaryExporter.Export(absoluteExportPath, rulesPath, tables);
 
                 var inlineErrors = BinaryExporter.GetInlineErrors();
                 string summary = $"代码与数据生成成功！共 {updatedCount} 个配置表";

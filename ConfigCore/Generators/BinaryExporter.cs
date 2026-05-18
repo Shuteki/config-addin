@@ -31,7 +31,7 @@ namespace ConfigCore.Generators
             public string UnknownKey;
         }
 
-        public static int Export(string exportDir, IEnumerable<dynamic> tables)
+        public static int Export(string exportDir, string rulesPath, IEnumerable<dynamic> tables)
         {
             if (!Directory.Exists(exportDir)) Directory.CreateDirectory(exportDir);
 
@@ -107,6 +107,20 @@ namespace ConfigCore.Generators
                 else
                 {
                     subTables.Add(table);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(rulesPath) && !Path.IsPathRooted(rulesPath))
+            {
+                string baseDir = "";
+                if (declarationTables.Count > 0)
+                {
+                    try { baseDir = declarationTables[0].sourceDir?.ToString() ?? ""; } catch { }
+                }
+
+                if (!string.IsNullOrWhiteSpace(baseDir))
+                {
+                    rulesPath = Path.Combine(baseDir, rulesPath);
                 }
             }
 
@@ -226,8 +240,7 @@ namespace ConfigCore.Generators
                         bw.Write(rowId);
                         bw.Write(rowKey);
 
-                        ValidateRowConstraints(exportDir, table, className, fieldsList, cellArray, i, rowId, rowKey);
-
+                        ValidateRowConstraints(rulesPath, table, className, fieldsList, cellArray, i, rowId, rowKey);
                         for (int c = 0; c < fieldsList.Count; c++)
                         {
                             if (c == idColIndex || c == keyColIndex) continue;
@@ -242,14 +255,7 @@ namespace ConfigCore.Generators
                             string cellValue = c < cellArray.Length ? cellArray[c] : "";
                             if (string.IsNullOrWhiteSpace(cellValue)) cellValue = defaultValue;
 
-                            if (_tableLookup.Contains(baseType))
-                            {
-                                var inlineResult = InlineObjectParser.Parse(cellValue);
-                                if (inlineResult != null)
-                                    ValidateInlineKeys(className, baseType, i, inlineResult);
-                            }
-
-                            WriteField(bw, baseType, delimiters, 0, cellValue);
+                            WriteField(bw, className, i, baseType, delimiters, 0, cellValue);
                         }
                     }
                 }
@@ -260,7 +266,7 @@ namespace ConfigCore.Generators
 
             foreach (var table in subTables)
             {
-                count += GenerateSubTable(exportDir, table);
+                count += GenerateSubTable(exportDir, rulesPath, table);
             }
 
             return count;
@@ -287,7 +293,7 @@ namespace ConfigCore.Generators
             return Guid.NewGuid().ToString("N");
         }
 
-        private static int GenerateSubTable(string exportDir, dynamic table)
+        private static int GenerateSubTable(string exportDir, string rulesPath, dynamic table)
         {
             string className = table.className?.ToString();
             string subIndex = "";
@@ -401,9 +407,9 @@ namespace ConfigCore.Generators
                         }
 
                         var declTableForValidation = new { sourceDir = declMeta.SourceDir, constraints = declMeta.Constraints };
-                        ValidateRowConstraints(exportDir, declTableForValidation, className, combinedFieldsList, combinedCellArray.ToArray(), i, rowId, rowKey);
+                        ValidateRowConstraints(rulesPath, declTableForValidation, className, combinedFieldsList, combinedCellArray.ToArray(), i, rowId, rowKey);
 
-                        ValidateRowConstraints(exportDir, table, className, combinedFieldsList, combinedCellArray.ToArray(), i, rowId, rowKey);
+                        ValidateRowConstraints(rulesPath, table, className, combinedFieldsList, combinedCellArray.ToArray(), i, rowId, rowKey);
                     }
 
                     foreach (var declField in declarationFields)
@@ -430,18 +436,11 @@ namespace ConfigCore.Generators
                             if (string.IsNullOrWhiteSpace(cellValue) && subFieldDefMap.TryGetValue(fieldKey, out var defWithDefault))
                                 cellValue = defWithDefault.DefaultValue;
 
-                            if (_tableLookup.Contains(declField.BaseType))
-                            {
-                                var inlineResult = InlineObjectParser.Parse(cellValue);
-                                if (inlineResult != null)
-                                    ValidateInlineKeys(className, declField.BaseType, i, inlineResult);
-                            }
-
-                            WriteField(bw, declField.BaseType, declField.Delimiters, 0, cellValue);
+                            WriteField(bw, className, i, declField.BaseType, declField.Delimiters, 0, cellValue);
                         }
                         else
                         {
-                            WriteField(bw, declField.BaseType, declField.Delimiters, 0, declField.DefaultValue);
+                            WriteField(bw, className, i, declField.BaseType, declField.Delimiters, 0, declField.DefaultValue);
                         }
                     }
                 }
@@ -508,28 +507,6 @@ namespace ConfigCore.Generators
             return 0;
         }
 
-        // 👇 新增：安全剥离最外层括号
-        private static string StripOuterBrackets(string s)
-        {
-            if (string.IsNullOrWhiteSpace(s)) return s;
-            s = s.Trim();
-            if (s.Length >= 2 && s[0] == '[' && s[s.Length - 1] == ']')
-            {
-                int depth = 0;
-                for (int i = 0; i < s.Length - 1; i++)
-                {
-                    if (s[i] == '[') depth++;
-                    else if (s[i] == ']') depth--;
-                    
-                    // 如果中途 depth 降到了 0，说明这个字符串是像 "[1;2];[3;4]" 这样并列的，外层并没有被统一的括号包裹，直接返回原字符串
-                    if (depth == 0) return s; 
-                }
-                // 只有首尾呼应且中间没断掉的，才真正剥离掉最外层的 '[' 和 ']'
-                if (depth == 1) return s.Substring(1, s.Length - 2).Trim();
-            }
-            return s;
-        }
-
         // 👇 新增：智能切分（无视嵌套里的分隔符）
         private static string[] SmartSplit(string input, string delimiter)
         {
@@ -577,12 +554,12 @@ namespace ConfigCore.Generators
             return result.ToArray();
         }
 
-        // 👇 修改：已升级为“智能防割伤”版本的 WriteField
-        private static void WriteField(BinaryWriter bw, string baseType, string[] delimiters, int currentDim, string value)
+        // 👇 修改：已升级为"智能防割伤"版本的 WriteField
+        private static void WriteField(BinaryWriter bw, string className, int rowIndex, string baseType, string[] delimiters, int currentDim, string value)
         {
             if (currentDim >= delimiters.Length)
             {
-                WriteBasicType(bw, baseType, value);
+                WriteBasicType(bw, className, rowIndex, baseType, value);
                 return;
             }
 
@@ -593,8 +570,16 @@ namespace ConfigCore.Generators
                 return;
             }
 
-            // 1. 如果整个字符串被 [] 完美包裹，安全剥离外层括号 (例如 "[4;5]" -> "4;5")
-            value = StripOuterBrackets(value);
+            // 1. 严格禁止普通数组使用 [] 包裹，避免与内联对象歧义（引用类型数组除外）
+            string trimmedValue = value.Trim();
+            if (!_tableLookup.Contains(baseType) && currentDim == 0 && delimiters.Length > 0 && trimmedValue.StartsWith("[") && trimmedValue.EndsWith("]"))
+            {
+                Console.ForegroundColor = ConsoleColor.Red;
+                string errMsg = $"[格式错误] 表 \"{className}\" 行 {rowIndex + 1} 的数组数据 \"{trimmedValue}\" 不合法！\n普通多维数组已禁止使用 '[]' 包裹，请直接使用分隔符填写（如 1;2;3 或 a,b;c,d），方括号 [] 仅用于内联对象！";
+                Console.Error.WriteLine(errMsg);
+                Console.ResetColor();
+                throw new Exception(errMsg);
+            }
 
             // 2. 使用带括号保护机制的智能切分（例如忽略嵌套的分号）
             string[] parts = SmartSplit(value, delimiter);
@@ -602,11 +587,11 @@ namespace ConfigCore.Generators
 
             foreach (var part in parts)
             {
-                WriteField(bw, baseType, delimiters, currentDim + 1, part);
+                WriteField(bw, className, rowIndex, baseType, delimiters, currentDim + 1, part);
             }
         }
 
-        private static void WriteBasicType(BinaryWriter bw, string baseType, string value)
+        private static void WriteBasicType(BinaryWriter bw, string className, int rowIndex, string baseType, string value)
         {
             value = value?.Trim() ?? "";
 
@@ -623,8 +608,9 @@ namespace ConfigCore.Generators
 
                 if (inlineResult != null)
                 {
+                    ValidateInlineKeys(className, baseType, rowIndex, inlineResult);
                     bw.Write((byte)1);
-                    WriteRefInlineFields(bw, baseType, inlineResult);
+                    WriteRefInlineFields(bw, className, rowIndex, baseType, inlineResult);
                     return;
                 }
 
@@ -697,7 +683,7 @@ namespace ConfigCore.Generators
             }
         }
 
-        private static void WriteRefInlineFields(BinaryWriter bw, string refTypeName, InlineObjectResult inlineResult)
+        private static void WriteRefInlineFields(BinaryWriter bw, string className, int rowIndex, string refTypeName, InlineObjectResult inlineResult)
         {
             if (!_tableFieldLookup.TryGetValue(refTypeName, out var fieldDefs)) return;
 
@@ -721,10 +707,12 @@ namespace ConfigCore.Generators
                 }
                 else
                 {
-                    fieldValue = GetDefaultValue(fieldDef.BaseType);
+                    fieldValue = !string.IsNullOrWhiteSpace(fieldDef.DefaultValue)
+                        ? fieldDef.DefaultValue
+                        : GetDefaultValue(fieldDef.BaseType);
                 }
 
-                WriteField(bw, fieldDef.BaseType, fieldDef.Delimiters, 0, fieldValue);
+                WriteField(bw, className, rowIndex, fieldDef.BaseType, fieldDef.Delimiters, 0, fieldValue);
             }
         }
 
@@ -771,84 +759,61 @@ namespace ConfigCore.Generators
 
         public static IReadOnlyList<InlineValidationError> GetInlineErrors() => _inlineErrors;
 
-        private static Dictionary<string, Dictionary<string, (string[] Args, string Expr)>> _dirMacrosCache
-            = new(StringComparer.OrdinalIgnoreCase);
+        private static Dictionary<string, (string[] Args, string Expr)> _macrosCache = null;
 
-        private static void EnsureRulesLoadedForDir(string dirPath)
+        private static void EnsureRulesLoaded(string rulesPath)
         {
-            if (string.IsNullOrEmpty(dirPath)) return;
-            if (_dirMacrosCache.ContainsKey(dirPath)) return;
+            if (_macrosCache != null) return;
 
-            var macroDict = new Dictionary<string, (string[] Args, string Expr)>(StringComparer.OrdinalIgnoreCase);
-            string rulesFile = Path.Combine(dirPath, "ValidationRules.txt");
+            _macrosCache = new Dictionary<string, (string[] Args, string Expr)>(StringComparer.OrdinalIgnoreCase);
 
-            if (File.Exists(rulesFile))
+            if (!File.Exists(rulesPath))
             {
-                foreach (var rawLine in File.ReadLines(rulesFile))
-                {
-                    string line = rawLine.Trim();
-                    if (string.IsNullOrEmpty(line)) continue;
-                    if (line.StartsWith("#") || line.StartsWith("//")) continue;
-
-                    int eqIdx = line.IndexOf('=');
-                    if (eqIdx < 0) continue;
-
-                    string left = line.Substring(0, eqIdx).Trim();
-                    string expr = line.Substring(eqIdx + 1).Trim();
-                    if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(expr)) continue;
-
-                    int parenIdx = left.IndexOf('(');
-                    int closeIdx = left.LastIndexOf(')');
-                    if (parenIdx < 0 || closeIdx < 0 || closeIdx <= parenIdx) continue;
-
-                    string macroName = left.Substring(0, parenIdx).Trim();
-                    string argsStr = left.Substring(parenIdx + 1, closeIdx - parenIdx - 1).Trim();
-
-                    string[] args = string.IsNullOrEmpty(argsStr)
-                        ? Array.Empty<string>()
-                        : argsStr.Split(',').Select(a => a.Trim()).Where(a => a.Length > 0).ToArray();
-
-                    expr = System.Text.RegularExpressions.Regex.Replace(expr, @"\b(LEN|SUM)\s*\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)", "$1('$2')");
-
-                    expr = System.Text.RegularExpressions.Regex.Replace(expr, @"\bIN_TABLE\s*\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*,\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*,", "IN_TABLE('$1', '$2',");
-
-                    macroDict[macroName] = (args, expr);
-                }
+                throw new Exception($"[错误] 宏规则文件未找到！请检查路径是否正确: {rulesPath}");
             }
-            else { }
 
-            _dirMacrosCache[dirPath] = macroDict;
+            foreach (var rawLine in File.ReadLines(rulesPath))
+            {
+                string line = rawLine.Trim();
+                if (string.IsNullOrEmpty(line)) continue;
+                if (line.StartsWith("#") || line.StartsWith("//")) continue;
+
+                int eqIdx = line.IndexOf('=');
+                if (eqIdx < 0) continue;
+
+                string left = line.Substring(0, eqIdx).Trim();
+                string expr = line.Substring(eqIdx + 1).Trim();
+                if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(expr)) continue;
+
+                int parenIdx = left.IndexOf('(');
+                int closeIdx = left.LastIndexOf(')');
+                if (parenIdx < 0 || closeIdx < 0 || closeIdx <= parenIdx) continue;
+
+                string macroName = left.Substring(0, parenIdx).Trim();
+                string argsStr = left.Substring(parenIdx + 1, closeIdx - parenIdx - 1).Trim();
+
+                string[] args = string.IsNullOrEmpty(argsStr)
+                    ? Array.Empty<string>()
+                    : argsStr.Split(',').Select(a => a.Trim()).Where(a => a.Length > 0).ToArray();
+
+                expr = System.Text.RegularExpressions.Regex.Replace(expr, @"\b(LEN|SUM)\s*\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)", "$1('$2')");
+
+                expr = System.Text.RegularExpressions.Regex.Replace(expr, @"\bIN_TABLE\s*\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*,\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*,", "IN_TABLE('$1', '$2',");
+
+                _macrosCache[macroName] = (args, expr);
+            }
         }
 
-        private static bool TryGetMacro(string projectDir, string sourceDir, string macroName,
+        private static bool TryGetMacro(string rulesPath, string macroName,
             out string[] args, out string expr)
         {
-            if (!string.IsNullOrEmpty(sourceDir))
-            {
-                EnsureRulesLoadedForDir(sourceDir);
-                if (_dirMacrosCache.TryGetValue(sourceDir, out var localDict))
-                {
-                    if (localDict.TryGetValue(macroName, out var localMacro))
-                    {
-                        args = localMacro.Args;
-                        expr = localMacro.Expr;
-                        return true;
-                    }
-                }
-            }
+            EnsureRulesLoaded(rulesPath);
 
-            if (!string.IsNullOrEmpty(projectDir))
+            if (_macrosCache.TryGetValue(macroName, out var macro))
             {
-                EnsureRulesLoadedForDir(projectDir);
-                if (_dirMacrosCache.TryGetValue(projectDir, out var globalDict))
-                {
-                    if (globalDict.TryGetValue(macroName, out var globalMacro))
-                    {
-                        args = globalMacro.Args;
-                        expr = globalMacro.Expr;
-                        return true;
-                    }
-                }
+                args = macro.Args;
+                expr = macro.Expr;
+                return true;
             }
 
             args = Array.Empty<string>();
@@ -856,17 +821,26 @@ namespace ConfigCore.Generators
             return false;
         }
 
-        private static void ValidateRowConstraints(string projectDir, dynamic table,
+        private static void ValidateRowConstraints(string rulesPath, dynamic table,
             string className, List<dynamic> fieldsList, string[] cellArray, int rowIndex,
             long rowId, string rowKey)
         {
-            string sourceDir = "";
-            try { sourceDir = table.sourceDir?.ToString() ?? ""; } catch { }
-
             IEnumerable<dynamic> constraints = null;
             try { constraints = table.constraints as IEnumerable<dynamic>; } catch { }
 
             var constraintList = constraints?.ToList();
+
+            if (constraintList != null && constraintList.Count > 0)
+            {
+                if (string.IsNullOrWhiteSpace(rulesPath))
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    string err = $"[错误] 表 \"{className}\" 使用了 ♂C 校验宏，但未在 ♂P 标记中配置第三个参数（宏规则文件路径，需包含文件名）！\n示例: ♂P<数据路径, 代码路径, ValidationRules.txt>";
+                    Console.Error.WriteLine(err);
+                    Console.ResetColor();
+                    throw new Exception(err);
+                }
+            }
 
             if (constraintList == null || constraintList.Count == 0) return;
 
@@ -904,10 +878,10 @@ namespace ConfigCore.Generators
                 string macroName = partsList[0];
                 var callArgs = partsList.Skip(1).ToArray();
 
-                if (!TryGetMacro(projectDir, sourceDir, macroName, out string[] formalArgs, out string exprTemplate))
+                if (!TryGetMacro(rulesPath, macroName, out string[] formalArgs, out string exprTemplate))
                 {
                     Console.ForegroundColor = ConsoleColor.Red;
-                    string err = $"[错误] 表 \"{className}\" 行 {rowIndex + 1} (ID={rowId}) 使用了未定义的宏 \"{macroName}\"！\n请检查 ValidationRules.txt 是否存在于项目目录或 Excel 同目录。";
+                    string err = $"[错误] 表 \"{className}\" 行 {rowIndex + 1} (ID={rowId}) 使用了未定义的宏 \"{macroName}\"！\n请检查宏规则文件路径是否正确: {rulesPath}";
                     Console.Error.WriteLine(err);
                     Console.ResetColor();
                     throw new Exception(err);

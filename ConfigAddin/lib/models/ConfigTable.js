@@ -123,7 +123,7 @@ var ConfigTable = /** @class */ (function () {
         keyRange.format.font.color = "white";
         keyRange.format.font.bold = true;
         var typePattern = /^([a-zA-Z_][a-zA-Z0-9_]*)(?:\[(.*)\])?$/;
-        var keyPattern = /^([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*=.*)?$/;
+        var keyPattern = /^([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*=.+)?$/;
         var _loop_1 = function (i) {
             var typeValue = this_1.types[i];
             var typeCellRow = this_1.startRow + 1;
