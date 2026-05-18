@@ -13,20 +13,43 @@
         <h2>正在加载...</h2>
     </section>
     <main id="app-body" style="display: none;">
-        <button id="format-btn" class="ms-Button">格式化</button>
-        <button id="wrap-t-btn" class="ms-Button">T标记</button>
-        <button id="wrap-p-btn" class="ms-Button">P标记</button>
-        <button id="wrap-e-btn" class="ms-Button">E标记</button>
-        <button id="browse-code-btn" class="ms-Button">配置代码路径</button>
-        <button id="browse-export-btn" class="ms-Button">配置数据路径</button>
-        <button id="browse-rules-btn" class="ms-Button">指定校验规则</button>
-        <button id="gen-current-btn" class="ms-Button">生成本页</button>
-        <button id="gen-workbook-btn" class="ms-Button">生成工作簿</button>
-        <button id="clean-markers-btn" class="ms-Button" style="background-color: #d9534f; color: white;">清理标记 (软删除)</button>
-        <button id="test-rpc-btn" class="ms-Button">测试 RPC 连接</button>
-        
-        <div id="status-container" style="margin-top: 20px; padding: 10px; border-top: 1px solid #ddd;">
-            <p id="status-text" style="font-size: 12px; color: #666; word-break: break-all; margin: 0;">就绪</p>
+        <div class="container">
+            <div class="btn-group">
+                <div class="group-title">🚀 核心操作</div>
+                <button id="gen-workbook-btn" class="btn btn-primary">生成工作簿</button>
+                <button id="gen-current-btn" class="btn btn-secondary">生成本页</button>
+                <button id="format-btn" class="btn btn-secondary">✨ 格式化当前页</button>
+            </div>
+
+            <div class="btn-group">
+                <div class="group-title">✍️ 快捷标记</div>
+                <div class="row-buttons">
+                    <button id="wrap-t-btn" class="btn btn-tag">♂T 表</button>
+                    <button id="wrap-e-btn" class="btn btn-tag">♂E 枚举</button>
+                    <button id="wrap-p-btn" class="btn btn-tag">♂P 路径</button>
+                </div>
+            </div>
+
+            <div class="btn-group">
+                <div class="group-title">🛠️ 维护与清理</div>
+                <button id="clean-markers-btn" class="btn btn-danger">🗑️ 清理选中标记</button>
+            </div>
+
+            <div class="btn-group config-group">
+                <details>
+                    <summary class="group-title">⚙️ 工程设置 (展开)</summary>
+                    <div class="details-content">
+                        <button id="browse-code-btn" class="btn btn-outline">配置代码路径</button>
+                        <button id="browse-export-btn" class="btn btn-outline">配置数据路径</button>
+                        <button id="browse-rules-btn" class="btn btn-outline">指定校验规则</button>
+                        <button id="test-rpc-btn" class="btn btn-outline">测试 RPC 连接</button>
+                    </div>
+                </details>
+            </div>
+
+            <div id="status-console" class="status-console">
+                <span id="status-text">插件已就绪，等待操作...</span>
+            </div>
         </div>
     </main>
 </body>
