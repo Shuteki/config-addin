@@ -22,22 +22,31 @@
             </div>
 
             <div class="card">
-                <div class="card-title">✍️ 快捷标记</div>
-                <div class="grid-buttons">
-                    <button id="wrap-t-btn" class="btn btn-tag">♂T 表</button>
-                    <button id="wrap-e-btn" class="btn btn-tag">♂E 枚举</button>
-                    <button id="wrap-p-btn" class="btn btn-tag">♂P 路径</button>
-                </div>
+                <details open>
+                    <summary class="card-title collapsible-summary">✍️ 快捷标记</summary>
+                    <div class="details-content">
+                        <div class="vertical-buttons">
+                            <button id="btn-mark-t" class="btn btn-mark mark-t">♂T 表格声明</button>
+                            <button id="btn-mark-e" class="btn btn-mark mark-e">♂E 枚举声明</button>
+                            <button id="btn-mark-c" class="btn btn-mark mark-c">♂C 约束校验</button>
+                            <button id="btn-mark-p" class="btn btn-mark mark-p">♂P 路径配置</button>
+                        </div>
+                    </div>
+                </details>
             </div>
 
             <div class="card">
-                <div class="card-title">🛠️ 维护与清理</div>
-                <button id="clean-markers-btn" class="btn btn-danger">🗑️ 清理选中标记</button>
+                <details open>
+                    <summary class="card-title collapsible-summary">🛠️ 维护与清理</summary>
+                    <div class="details-content">
+                        <button id="clean-markers-btn" class="btn btn-danger">🗑️ 清理选中标记</button>
+                    </div>
+                </details>
             </div>
 
             <div class="card config-card">
                 <details>
-                    <summary class="card-title outline-none">⚙️ 工程设置 <span class="expand-hint">(点击展开)</span></summary>
+                    <summary class="card-title collapsible-summary">⚙️ 工程设置</summary>
                     <div class="details-content">
                         <button id="browse-code-btn" class="btn btn-outline">配置代码路径</button>
                         <button id="browse-export-btn" class="btn btn-outline">配置数据路径</button>

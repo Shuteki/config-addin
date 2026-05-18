@@ -49,10 +49,58 @@ body, html {
     user-select: none;
 }
 
-.grid-buttons {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
+.vertical-buttons {
+    display: flex;
+    flex-direction: column;
     gap: 8px;
+}
+
+.btn-mark {
+    width: 100%;
+    padding: 8px 12px;
+    border: none;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    font-family: Consolas, 'Courier New', monospace;
+    color: #ffffff;
+    cursor: pointer;
+    display: flex;
+    justify-content: flex-start;
+    transition: all 0.15s ease;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.btn-mark:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+    filter: brightness(1.1);
+}
+
+.btn-mark:active {
+    transform: translateY(0);
+    box-shadow: none;
+    filter: brightness(0.9);
+}
+
+.mark-t {
+    background-color: #4472c4;
+    border-left: 4px solid #2f5597;
+}
+
+.mark-e {
+    background-color: #c00000;
+    border-left: 4px solid #7b0000;
+}
+
+.mark-c {
+    background-color: #7030a0;
+    border-left: 4px solid #4a235a;
+}
+
+.mark-p {
+    background-color: #548235;
+    border-left: 4px solid #375623;
 }
 
 .btn {
@@ -99,17 +147,6 @@ body, html {
     background-color: #e1dfdd;
 }
 
-.btn-tag {
-    background-color: #ffffff;
-    color: #0078d4;
-    border: 1px dashed #0078d4;
-    font-size: 12px;
-}
-
-.btn-tag:hover {
-    background-color: #f3f9fd;
-}
-
 .btn-danger {
     background-color: #fdf3f4;
     color: #d13438;
@@ -141,14 +178,28 @@ details summary {
     list-style: none;
 }
 
-.outline-none {
-    outline: none;
+.collapsible-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
 }
 
-.expand-hint {
-    font-size: 11px;
-    color: #a19f9d;
-    font-weight: normal;
+.collapsible-summary::after {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-right: 2px solid #605e5c;
+    border-bottom: 2px solid #605e5c;
+    transform: rotate(45deg);
+    transition: transform 0.2s ease-in-out;
+    margin-right: 4px;
+    margin-bottom: 2px;
+}
+
+details[open] > .collapsible-summary::after {
+    transform: rotate(-135deg);
+    margin-bottom: -4px;
 }
 
 .details-content {

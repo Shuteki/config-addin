@@ -12,9 +12,10 @@ Office.onReady((info) => {
     document.getElementById("sideload-msg").style.display = "none";
     document.getElementById("app-body").style.display = "flex";
     document.getElementById("format-btn").onclick = doFormat;
-    document.getElementById("wrap-t-btn").onclick = wrapSelectedWithTMark;
-    document.getElementById("wrap-p-btn").onclick = wrapSelectedWithPMark;
-    document.getElementById("wrap-e-btn").onclick = wrapSelectedWithEMark;
+    document.getElementById("btn-mark-t").onclick = wrapSelectedWithTMark;
+    document.getElementById("btn-mark-p").onclick = wrapSelectedWithPMark;
+    document.getElementById("btn-mark-e").onclick = wrapSelectedWithEMark;
+    document.getElementById("btn-mark-c").onclick = wrapSelectedWithCMark;
     document.getElementById("browse-code-btn").onclick = browseCodeFile;
     document.getElementById("browse-export-btn").onclick = browseExportPath;
     document.getElementById("browse-rules-btn").onclick = browseRulesFile;
@@ -219,6 +220,27 @@ export async function wrapSelectedWithPMark() {
       if (typeof val === "string" && val.startsWith("♂")) continue;
       cell.values = [[val ? `♂P<${val}>` : "♂P<DataPath,CodePath,RulesPath>"]];
       cell.format.font.color = "#0078d4";
+      cell.format.font.bold = true;
+    }
+    await context.sync();
+  });
+}
+
+export async function wrapSelectedWithCMark() {
+  await Excel.run(async (context) => {
+    const rangeAreas = context.workbook.getSelectedRanges();
+    rangeAreas.load("areas");
+    await context.sync();
+
+    for (const area of rangeAreas.areas.items) {
+      const cell = area.getCell(0, 0);
+      cell.load("values");
+      await context.sync();
+
+      const val = cell.values[0][0];
+      if (typeof val === "string" && val.startsWith("♂")) continue;
+      cell.values = [[val ? `♂C<${val}>` : "♂C<>"]];
+      cell.format.font.color = "#c00000";
       cell.format.font.bold = true;
     }
     await context.sync();
